@@ -764,3 +764,43 @@ views:
                 - domain: automation
             sort:
               method: friendly_name
+  # Tap target of the away Run/Skip push ("Mode: Home - Away (Roborock
+  # Run/Skip Prompt)", url /dashboard-home/roborock). Subview: no tab,
+  # back arrow returns to Home.
+  - title: Roborock
+    path: roborock
+    icon: mdi:robot-vacuum
+    subview: true
+    type: sections
+    max_columns: 1
+    sections:
+      - type: grid
+        cards:
+          - type: button
+            name: Run (Vacuum Only)
+            icon: mdi:robot-vacuum
+            icon_height: 64px
+            show_state: false
+            tap_action:
+              action: perform-action
+              perform_action: script.roborock_vacuum_only
+            grid_options:
+              columns: full
+              rows: 3
+          - type: tile
+            entity: vacuum.roborock_s6_maxv
+            name: Roborock
+            grid_options:
+              columns: full
+          - type: tile
+            entity: sensor.roborock_s6_maxv_last_clean_end
+            name: Last Run
+          - type: tile
+            entity: sensor.roborock_s6_maxv_battery
+            name: Battery
+          - type: picture-entity
+            entity: image.roborock_s6_maxv_map_0
+            show_name: false
+            show_state: false
+            grid_options:
+              columns: full
