@@ -117,7 +117,7 @@ views:
               target:
                 entity_id: input_boolean.windows_open
               confirmation:
-                text: Mark the windows closed and turn the AC back on?
+                text: Mark the windows closed?
             visibility:
               - condition: state
                 entity: input_boolean.windows_open
