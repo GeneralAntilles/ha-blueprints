@@ -1,0 +1,64 @@
+- id: safety_water_leak_alarm
+  alias: 'Safety: Home - Water Leak Alarm'
+  description: 'Critical phone push + HA drawer entry when any leak sensor reads wet; the
+    drawer entry clears itself and a follow-up push says so when it dries. Sensors: Upstairs
+    Bathroom Sink (IKEA KLIPPBOK, Matter) and Kitchen (Shelly Flood, Matter). The Home dashboard
+    Needs Attention section shows the same sensors. Added 2026-10-28.'
+  mode: parallel
+  triggers:
+  - trigger: state
+    entity_id:
+    - binary_sensor.upstairs_bathroom_sink_leak_sensor_water_leak
+    - binary_sensor.shelly_flood_water_leak
+    from: 'off'
+    to: 'on'
+    id: wet
+  - trigger: state
+    entity_id:
+    - binary_sensor.upstairs_bathroom_sink_leak_sensor_water_leak
+    - binary_sensor.shelly_flood_water_leak
+    from: 'on'
+    to: 'off'
+    id: dry
+  conditions: []
+  actions:
+  - variables:
+      sensor: '{{ device_attr(trigger.entity_id, ''name_by_user'') or device_attr(trigger.entity_id,
+        ''name'') or trigger.to_state.name }}'
+      tag: 'water_leak_{{ trigger.entity_id.split(''.'')[1] }}'
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: wet
+      sequence:
+      - action: notify.mobile_app_iphone_13_pro
+        data:
+          title: 🚨 Water leak
+          message: '{{ sensor }} is wet.'
+          data:
+            tag: '{{ tag }}'
+            group: water_leak
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 1.0
+      - action: persistent_notification.create
+        data:
+          notification_id: '{{ tag }}'
+          title: Water leak
+          message: '{{ sensor }} detected water at {{ now().strftime(''%-I:%M %p'') }}.'
+    - conditions:
+      - condition: trigger
+        id: dry
+      sequence:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: '{{ tag }}'
+      - action: notify.mobile_app_iphone_13_pro
+        data:
+          title: Leak sensor dry
+          message: '{{ sensor }} is dry again.'
+          data:
+            tag: '{{ tag }}'
+            group: water_leak

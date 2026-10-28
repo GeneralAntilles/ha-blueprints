@@ -22,7 +22,7 @@ Known plans: office Inovelli fan switch awaiting installation; outdoor lighting 
 
 ## Source and validation
 
-`appliance-alarms.yaml` and `backup-health.yaml` contain the corresponding entries from `/Volumes/config/automations.yaml`; they are reference copies, not additional includes. `appliance-alarm-timers.yaml` corresponds to `/Volumes/config/appliance_alarm_timers.yaml`, included by `configuration.yaml`.
+`appliance-alarms.yaml`, `backup-health.yaml` and `water-leak-alarm.yaml` (added 2026-10-28: critical push + drawer entry per wet leak sensor, cleared when dry) contain the corresponding entries from `/Volumes/config/automations.yaml`; they are reference copies, not additional includes. `appliance-alarm-timers.yaml` corresponds to `/Volumes/config/appliance_alarm_timers.yaml`, included by `configuration.yaml`.
 
 Run `python3 maintenance/test-appliance-alarms.py` from the repository root (requires PyYAML and Jinja2). It simulates restart, dwell reset, reminders, recovery, power loss, and unavailable readings without sending notifications or controlling devices. HA configuration validation and live traces provide the integration checks. Active appliance timestamps were also verified across a real HA restart.
 
