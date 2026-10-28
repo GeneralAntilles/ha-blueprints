@@ -471,6 +471,14 @@ views:
           - type: tile
             entity: sensor.airgradient_outdoor_pm2_5
             name: Outdoor PM2.5
+            # Icon color by EPA 2024 PM2.5 bands (card-mod); same anchor on
+            # the indoor PM2.5 tiles under Air Quality.
+            card_mod: &pm25_card_mod
+              style: |
+                ha-card {
+                  {% set v = states(config.entity) | float(-1) %}
+                  {% if v >= 0 %}--tile-color: {% if v <= 9 %}var(--green-color){% elif v <= 35.4 %}var(--amber-color){% elif v <= 55.4 %}var(--orange-color){% else %}var(--red-color){% endif %} !important;{% endif %}
+                }
           - type: tile
             entity: sensor.weather_station_humidity
             name: Outdoor Humidity
@@ -538,27 +546,49 @@ views:
           - type: tile
             entity: sensor.airgradient_living_room_carbon_dioxide
             name: Living Room CO2
+            # Icon color by range (card-mod, HACS). CO2 ppm: <=800 green,
+            # <=1000 amber, <=1500 orange, else red. Unavailable = default.
+            card_mod: &co2_card_mod
+              style: |
+                ha-card {
+                  {% set v = states(config.entity) | float(-1) %}
+                  {% if v >= 0 %}--tile-color: {% if v <= 800 %}var(--green-color){% elif v <= 1000 %}var(--amber-color){% elif v <= 1500 %}var(--orange-color){% else %}var(--red-color){% endif %} !important;{% endif %}
+                }
           - type: tile
             entity: sensor.bedroom_co2_carbon_dioxide
             name: Bedroom CO2
+            card_mod: *co2_card_mod
           - type: tile
             entity: sensor.office_air_quality_monitor_carbon_dioxide
             name: Office CO2
+            card_mod: *co2_card_mod
           - type: tile
             entity: sensor.guest_bedroom_air_quality_monitor_carbon_dioxide
             name: Guest Bedroom CO2
+            card_mod: *co2_card_mod
           # Downstairs = the Living Room AirGradient (only main-floor PM2.5);
           # Upstairs = Sensor Group helper, max of the Office + Guest Bedroom
           # ALPSTUGAs. 0.0 is a real reading, not a dead sensor.
           - type: tile
             entity: sensor.airgradient_living_room_pm2_5
             name: Downstairs PM2.5
+            card_mod: *pm25_card_mod
           - type: tile
             entity: sensor.upstairs_pm2_5
             name: Upstairs PM2.5
+            card_mod: *pm25_card_mod
           - type: tile
             entity: sensor.downstairs_thermostat_ecobee_volatile_organic_compounds
             name: Kitchen VOC
+            # TVOC ug/m3 (German UBA indoor guidance): <=300 green, <=1000
+            # amber, <=3000 orange, else red. Ecobee VOC scaling is loosely
+            # documented, so treat this band as approximate.
+            card_mod:
+              style: |
+                ha-card {
+                  {% set v = states(config.entity) | float(-1) %}
+                  {% if v >= 0 %}--tile-color: {% if v <= 300 %}var(--green-color){% elif v <= 1000 %}var(--amber-color){% elif v <= 3000 %}var(--orange-color){% else %}var(--red-color){% endif %} !important;{% endif %}
+                }
       - type: grid
         cards:
           - type: heading
