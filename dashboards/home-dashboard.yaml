@@ -51,6 +51,12 @@ views:
               - condition: numeric_state
                 entity: sensor.total_power
                 above: 10000
+              - condition: state
+                entity: binary_sensor.upstairs_bathroom_sink_leak_sensor_water_leak
+                state: 'on'
+              - condition: state
+                entity: binary_sensor.shelly_flood_water_leak
+                state: 'on'
               - condition: and
                 conditions:
                   - condition: state
@@ -59,6 +65,14 @@ views:
                   - condition: state
                     entity: binary_sensor.window_weather_good
                     state_not: 'on'
+              - condition: and
+                conditions:
+                  - condition: state
+                    entity: binary_sensor.windows
+                    state: 'on'
+                  - condition: state
+                    entity: alarm_control_panel.home
+                    state_not: [disarmed, unavailable, unknown]
         cards:
           - type: heading
             heading: Needs Attention
@@ -71,6 +85,25 @@ views:
               - condition: state
                 entity: alarm_control_panel.home
                 state: triggered
+          # Phone gets a critical push too (maintenance/water-leak-alarm.yaml).
+          - type: tile
+            entity: binary_sensor.upstairs_bathroom_sink_leak_sensor_water_leak
+            name: Leak - Upstairs Bath Sink
+            color: red
+            icon: mdi:water-alert
+            visibility:
+              - condition: state
+                entity: binary_sensor.upstairs_bathroom_sink_leak_sensor_water_leak
+                state: 'on'
+          - type: tile
+            entity: binary_sensor.shelly_flood_water_leak
+            name: Leak - Kitchen
+            color: red
+            icon: mdi:water-alert
+            visibility:
+              - condition: state
+                entity: binary_sensor.shelly_flood_water_leak
+                state: 'on'
           - type: tile
             entity: lock.kitchen_back_door_lock
             name: Back Door
@@ -122,6 +155,23 @@ views:
               - condition: state
                 entity: binary_sensor.window_weather_good
                 state_not: 'on'
+          # Armed with a window open. Hidden while the advisor tile above is
+          # already showing, so the two never stack.
+          - type: tile
+            entity: binary_sensor.windows
+            name: Windows Open - Alarm Armed
+            color: red
+            icon: mdi:window-open-variant
+            visibility:
+              - condition: state
+                entity: binary_sensor.windows
+                state: 'on'
+              - condition: state
+                entity: alarm_control_panel.home
+                state_not: [disarmed, unavailable, unknown]
+              - condition: state
+                entity: binary_sensor.window_weather_good
+                state: 'on'
           - type: tile
             entity: sensor.total_power
             name: High Power Draw
@@ -295,14 +345,27 @@ views:
           - type: tile
             entity: sensor.dew_point_delta
             name: Dew Point vs Outside
-          # Group of the window contact sensors (any open = open).
+          # Group of the window contact sensors (any open = open). Hidden
+          # when closed; Needs Attention takes over when the advisor says
+          # close or the alarm is armed.
           - type: tile
             entity: binary_sensor.windows
-            name: Windows
+            name: Windows Open
+            visibility:
+              - condition: state
+                entity: binary_sensor.windows
+                state: 'on'
+              - condition: state
+                entity: binary_sensor.window_weather_good
+                state: 'on'
+              - condition: state
+                entity: alarm_control_panel.home
+                state: disarmed
           - type: tile
             entity: sensor.window_advice
             name: Window Advice
-          # 7 days of hourly means; shaded bands = sticky (55-60) and
+          # 7 days of hourly means, kept short: current values live in the tiles
+          # above, so no header states. Shaded bands = sticky (55-60) and
           # muggy (60+). Colors validated with the dataviz skill in both modes.
           - type: custom:apexcharts-card
             grid_options:
@@ -310,7 +373,7 @@ views:
             header:
               show: true
               title: Dew Point, Last 7 Days
-              show_states: true
+              show_states: false
             graph_span: 7d
             span:
               end: hour
@@ -319,10 +382,10 @@ views:
                 max: '~75'
                 decimals: 0
                 apex_config:
-                  tickAmount: 3
+                  tickAmount: 2
             apex_config:
               chart:
-                height: 200
+                height: 120
               stroke:
                 width: 2
               grid:
@@ -363,6 +426,21 @@ views:
           - type: tile
             entity: sensor.bedroom_co2_carbon_dioxide
             name: Bedroom CO2
+          - type: tile
+            entity: sensor.office_air_quality_monitor_carbon_dioxide
+            name: Office CO2
+          - type: tile
+            entity: sensor.guest_bedroom_air_quality_monitor_carbon_dioxide
+            name: Guest Bedroom CO2
+          # Downstairs = the Living Room AirGradient (only main-floor PM2.5);
+          # Upstairs = Sensor Group helper, max of the Office + Guest Bedroom
+          # ALPSTUGAs. 0.0 is a real reading, not a dead sensor.
+          - type: tile
+            entity: sensor.airgradient_living_room_pm2_5
+            name: Downstairs PM2.5
+          - type: tile
+            entity: sensor.upstairs_pm2_5
+            name: Upstairs PM2.5
           - type: tile
             entity: sensor.downstairs_thermostat_ecobee_volatile_organic_compounds
             name: Kitchen VOC
