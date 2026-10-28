@@ -364,9 +364,6 @@ views:
             entity: sensor.bedroom_co2_carbon_dioxide
             name: Bedroom CO2
           - type: tile
-            entity: sensor.downstairs_thermostat_ecobee_carbon_dioxide
-            name: Kitchen eCO2
-          - type: tile
             entity: sensor.downstairs_thermostat_ecobee_volatile_organic_compounds
             name: Kitchen VOC
       - type: grid
