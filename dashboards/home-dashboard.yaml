@@ -339,9 +339,6 @@ views:
           - type: tile
             entity: sensor.indoor_humidity
             name: Indoor Humidity
-          - type: tile
-            entity: sensor.indoor_dew_point
-            name: Indoor Dew Point
           # Indoor minus outdoor dew point: negative = house is drier than
           # outside (normal all summer), positive = wetter (open windows).
           - type: tile
@@ -435,9 +432,6 @@ views:
           - type: tile
             entity: sensor.outdoor_temperature
             name: Outdoor Temperature
-          - type: tile
-            entity: sensor.weather_station_feels_like_temperature
-            name: Feels Like
           - type: tile
             entity: sensor.weather_station_wind_speed
             name: Wind
@@ -595,18 +589,6 @@ views:
           - type: tile
             entity: sensor.ac_power_estimate
             name: AC Estimate
-          - type: tile
-            entity: sensor.kitchen_refrigerator_power
-            name: Refrigerator
-          - type: tile
-            entity: sensor.freezer_thermometer_temperature
-            name: Fridge Freezer Temp
-          - type: tile
-            entity: sensor.chest_freezer_power
-            name: Chest Freezer
-          - type: tile
-            entity: sensor.chest_freezer_thermometer_temperature
-            name: Chest Freezer Temp
           # Appears only while Wheels is actually charging at home.
           - type: tile
             entity: sensor.home_wheels_home_charging_power
