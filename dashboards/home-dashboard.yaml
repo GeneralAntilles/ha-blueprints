@@ -209,6 +209,36 @@ views:
             icon_tap_action: *common_toggle
             hold_action:
               action: more-info
+          # Floor tiles: light group helpers (Hue room groups + Z-Wave dimmers +
+          # Nanoleafs + Matter closet bulb on that floor). Off = every light on
+          # the floor; on = the floor's common zone at Natural Light only
+          # (bedrooms, baths and closets stay off).
+          - type: tile
+            entity: light.downstairs_lights
+            name: Downstairs
+            icon: mdi:home-floor-1
+            tap_action: &downstairs_toggle
+              action: perform-action
+              perform_action: script.room_light_toggle
+              data:
+                light_target: light.downstairs_lights
+                scene_entity: scene.common_natural_light_9
+            icon_tap_action: *downstairs_toggle
+            hold_action:
+              action: more-info
+          - type: tile
+            entity: light.upstairs_lights
+            name: Upstairs
+            icon: mdi:home-floor-2
+            tap_action: &upstairs_toggle
+              action: perform-action
+              perform_action: script.room_light_toggle
+              data:
+                light_target: light.upstairs_lights
+                scene_entity: scene.upstairs_common_natural_light_16
+            icon_tap_action: *upstairs_toggle
+            hold_action:
+              action: more-info
           - type: tile
             entity: light.living_room
             name: Living Room
