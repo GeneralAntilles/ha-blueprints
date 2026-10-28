@@ -26,8 +26,8 @@ blueprint:
     rate the house is actually changing.
 
 
-    **Windows open (optional, recommended):** the toggle you flip when you
-    open them. While it's on, the advice answers "should I close?" (the
+    **Windows open (optional, recommended):** your window sensors (or a group
+    of them), or a toggle you flip when you open them. While any is on, the advice answers "should I close?" (the
     looser stay-open limits) even if it never said Good.
 
 
@@ -118,9 +118,9 @@ blueprint:
         windows_open:
           name: Windows open
           description: >-
-            Optional: the toggle (input_boolean or binary sensor) that is on
-            while the windows are open; any one on counts. Use the same one
-            in the notification automation.
+            Optional: window sensors, a group of them, or a toggle
+            (input_boolean); any one on counts as open. Use the same in the
+            notification automation.
           default: []
           selector:
             entity:
@@ -711,7 +711,7 @@ actions:
           {#- Warm / total heat only soft-fail while staying open with the cool
               setpoint watched. -#}
           {#- Comfort band: only while the windows are known to be open (cfg
-              windows_open, from the toggle), not merely because the advice was
+              windows_open, from the sensors or toggle), not merely because the advice was
               good, so a closed house still gets its next "open" suggestion. -#}
           {%- set band = cool is not none and stay and c.get('windows_open') is true -%}
           {%- set warm_soft = band -%}

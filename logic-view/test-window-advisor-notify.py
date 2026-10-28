@@ -42,7 +42,7 @@ BASE = {'trigger': {'id': 'check', 'event': {'data': {'action': ''}}}, 'now_ts':
         'good_since': NOW - 20000, 'bad_since': NOW - 600, 'hazard': False, 'hazard_reason': None,
         'hazard_since': 0, 'extreme': False, 'extreme_since': 0, 'blind_since': 0, 'quiet': False, 'home': True,
         'sent': {'advice': 0, 'close': 0, 'hazard': 0, 'extreme': 0, 'blind': 0}, 'a': {'open_ok': True},
-        'IK': 'HOME', 'ik': 'home'}
+        'IK': 'HOME', 'ik': 'home', 'toggles': ['input_boolean.windows_open']}
 
 
 def branch(**over):
@@ -110,6 +110,7 @@ check('opened button: stale stamp ignored', btn('HOME_WINDOWS_OPENED_1799990000'
 check('opened button: other instance ignored', btn('ATTIC_WINDOWS_OPENED_1799999000', is_open=False, sent={**BASE['sent'], 'advice': 1799999000}), [False, False])
 check('closed button while open', btn('HOME_WINDOWS_CLOSED'), [False, True])
 check('closed button: other instance ignored', btn('ATTIC_WINDOWS_CLOSED'), [False, False])
+check('buttons ignored without a toggle (sensors only)', btn('HOME_WINDOWS_CLOSED', toggles=[]), [False, False])
 
 # quiet hours / home / instance key templates
 def var(name, **v):

@@ -54,7 +54,7 @@ views:
               - condition: and
                 conditions:
                   - condition: state
-                    entity: input_boolean.windows_open
+                    entity: binary_sensor.windows
                     state: 'on'
                   - condition: state
                     entity: binary_sensor.window_weather_good
@@ -105,22 +105,19 @@ views:
               - condition: state
                 entity: input_boolean.kitchen_refrigerator_temperature_alarm
                 state: 'on'
-          # Windows flagged open but the advisor says close (or can't see).
+          # Windows open but the advisor says close (or can't see). Tap
+          # shows which windows are open.
           - type: tile
             entity: sensor.window_advice
             name: Close the Windows
             color: amber
             icon: mdi:window-closed-variant
             tap_action:
-              action: perform-action
-              perform_action: input_boolean.turn_off
-              target:
-                entity_id: input_boolean.windows_open
-              confirmation:
-                text: Mark the windows closed?
+              action: more-info
+              entity: binary_sensor.windows
             visibility:
               - condition: state
-                entity: input_boolean.windows_open
+                entity: binary_sensor.windows
                 state: 'on'
               - condition: state
                 entity: binary_sensor.window_weather_good
@@ -298,12 +295,10 @@ views:
           - type: tile
             entity: sensor.dew_point_delta
             name: Dew Point vs Outside
-          # Windows Open also turns both ecobees off (and back on) - see
-          # ha-blueprints/climate/window-advisor-automations.yaml.
+          # Group of the window contact sensors (any open = open).
           - type: tile
-            entity: input_boolean.windows_open
-            name: Windows Open
-            icon: mdi:window-open-variant
+            entity: binary_sensor.windows
+            name: Windows
           - type: tile
             entity: sensor.window_advice
             name: Window Advice

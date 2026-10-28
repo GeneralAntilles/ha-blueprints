@@ -3,7 +3,8 @@
 # /Volumes/config/automations.yaml (pushed via
 # /api/config/automation/config/<id>). Templates: window-advisor-templates.yaml.
 # The HVAC interlock (thermostats off while Windows Open is on) was removed
-# 2026-10-10; Windows Open no longer touches the thermostats.
+# 2026-10-10. Since 2026-10-28 "windows open" is binary_sensor.windows (group
+# of the window contact sensors), not the input_boolean.windows_open toggle.
 #
 # input_text.window_advisor_stamps holds when each push was last sent (JSON;
 # replaced the four input_datetime.window_*_last_sent helpers). Tags and
@@ -18,7 +19,9 @@
     path: GeneralAntilles/window-advisor-notify.yaml
     input:
       advisor: sensor.window_advice_trace
-      windows_open: input_boolean.windows_open
+      # Group helper of the window contact sensors (any open = open).
+      windows_open:
+        - binary_sensor.windows
       stamps: input_text.window_advisor_stamps
       notify:
         - notify.mobile_app_iphone_13_pro

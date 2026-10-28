@@ -5,12 +5,14 @@ blueprint:
     to open" (with an "I opened them" button), "time to close", immediate
     "close now" for rain / gusts / smoke, a forgotten-window alarm when the
     house gets too hot, cold or muggy, "can't see the weather" after 30 min
-    blind, and arming away with the windows open.
+    blind, and arming away with the windows open. Close pushes name the
+    windows that are open.
 
 
-    One push per episode. A "Windows open" toggle (input_boolean) records
-    whether the windows are open; the buttons flip it, and you can flip it
-    yourself (or from HomeKit / Siri). Give the advisor the same toggle (its
+    One push per episode. "Windows open" is your window sensors (or a group
+    of them), or a toggle (input_boolean) you flip yourself; any one on
+    means open. With a toggle, the pushes get "I opened them" / "I closed
+    them" buttons that flip it. Give the advisor the same entities (its
     "Windows open" input) so it judges open windows by the stay-open limits.
 
 
@@ -29,11 +31,18 @@ blueprint:
           filter:
             domain: sensor
     windows_open:
-      name: Windows open toggle
+      name: Windows open
+      description: >-
+        Window sensors, a group of them, or a toggle; any one on counts as
+        open. For several sensors, a group (Binary sensor group helper) is
+        best: opening and closing windows while others stay open then
+        doesn't restart the push episode.
       selector:
         entity:
+          multiple: true
           filter:
-            domain: input_boolean
+            - domain: binary_sensor
+            - domain: input_boolean
     stamps:
       name: Stamps helper
       description: A Text helper (max 255) used only by this automation.
@@ -75,7 +84,7 @@ blueprint:
         time:
     alarm:
       name: Alarm panel
-      description: Optional. Arming away while the windows are flagged open sends a push.
+      description: Optional. Arming away while the windows are open sends a push.
       default: []
       selector:
         entity:
@@ -161,8 +170,26 @@ actions:
       a: "{{ states[advisor].attributes if states[advisor] is not none else {} }}"
       now_ts: "{{ as_timestamp(now()) }}"
       stamp: "{{ as_timestamp(now()) | round(0, 'ceil') | int }}"
-      is_open: "{{ is_state(open_e, 'on') }}"
-      open_since: "{{ as_timestamp(states[open_e].last_changed) if states[open_e] is not none else 0 }}"
+      open_list: "{{ open_e if open_e is list else [open_e] }}"
+      toggles: "{{ open_list | select('match', 'input_boolean\\.') | list }}"
+      is_open: "{{ open_list | select('is_state', 'on') | list | length > 0 }}"
+      # When the open spell began: the earliest still-open entry, not
+      # expanded, so a group counts from its own closed -> open (opening or
+      # closing one window while others stay open is not a new episode).
+      # Several sensors: give a group of them for the same.
+      open_since: >-
+        {% set ns = namespace(t=[]) %}
+        {% for e in open_list if is_state(e, 'on') %}
+          {% set ns.t = ns.t + [as_timestamp(states[e].last_changed)] %}
+        {% endfor %}
+        {{ ns.t | min if ns.t else 0 }}
+      # Open windows by name (groups expanded; toggles say nothing useful).
+      open_names: >-
+        {% set n = expand(open_list | reject('match', 'input_boolean\.') | list)
+             | selectattr('state', 'eq', 'on') | map(attribute='name') | list %}
+        {{ ('Open: ' ~ (n[:-1] | join(', ') ~ ' and ' ~ n[-1] if n | length > 1 else n[0]) ~ '.') if n else '' }}
+      # The buttons only make sense with a toggle to flip.
+      closed_btn: "{{ [{'action': IK ~ '_WINDOWS_CLOSED', 'title': 'I closed them'}] if toggles else [] }}"
       good: "{{ a.get('good') is true }}"
       bad: "{{ a.get('good') is false }}"
       good_since: "{{ a.get('good_since') | float(0) }}"
@@ -214,7 +241,7 @@ actions:
       # ---------------- notification buttons ------------------------------
       # "I opened them" is only honoured for the latest advice, within 6 h,
       # and once (the stamp is bumped when used). "I closed them" works
-      # whenever the windows are flagged open.
+      # whenever the windows are open. Both need a toggle in "Windows open".
       - conditions:
           - condition: trigger
             id: button
@@ -223,7 +250,7 @@ actions:
               act: "{{ trigger.event.data.action | default('') }}"
           - choose:
               - conditions: >-
-                  {{ act == IK ~ '_WINDOWS_OPENED_' ~ (sent.advice | int) and not is_open
+                  {{ toggles | length > 0 and act == IK ~ '_WINDOWS_OPENED_' ~ (sent.advice | int) and not is_open
                      and now_ts - sent.advice < 21600 }}
                 sequence:
                   - action: input_text.set_value
@@ -233,12 +260,12 @@ actions:
                       value: "{{ dict(sent, advice=(sent.advice | int) + 1) | to_json }}"
                   - action: input_boolean.turn_on
                     target:
-                      entity_id: "{{ open_e }}"
-              - conditions: "{{ act == IK ~ '_WINDOWS_CLOSED' and is_open }}"
+                      entity_id: "{{ toggles }}"
+              - conditions: "{{ toggles | length > 0 and act == IK ~ '_WINDOWS_CLOSED' and is_open }}"
                 sequence:
                   - action: input_boolean.turn_off
                     target:
-                      entity_id: "{{ open_e }}"
+                      entity_id: "{{ toggles }}"
 
       # ---------------- hazard while open: immediate, any hour ------------
       # New episode = a hazard started, changed kind (smoke -> rain), or the
@@ -256,15 +283,13 @@ actions:
                 - action: "{{ repeat.item }}"
                   data:
                     title: 🌧️ Close the windows now
-                    message: "{{ hazard_reason }}."
+                    message: "{{ hazard_reason }}. {{ open_names }}"
                     data:
                       tag: "{{ ik }}_window_close"
                       group: "{{ ik }}_windows"
                       push:
                         interruption-level: time-sensitive
-                      actions:
-                        - action: "{{ IK }}_WINDOWS_CLOSED"
-                          title: I closed them
+                      actions: "{{ closed_btn }}"
                   continue_on_error: true
 
       # ---------------- house too hot/cold/muggy while open ---------------
@@ -284,15 +309,13 @@ actions:
                 - action: "{{ repeat.item }}"
                   data:
                     title: 🌡️ Time to close the windows
-                    message: "{{ a.get('extreme_reason') }} with the windows open."
+                    message: "{{ a.get('extreme_reason') }} with the windows open. {{ open_names }}"
                     data:
                       tag: "{{ ik }}_window_close"
                       group: "{{ ik }}_windows"
                       push:
                         interruption-level: time-sensitive
-                      actions:
-                        - action: "{{ IK }}_WINDOWS_CLOSED"
-                          title: I closed them
+                      actions: "{{ closed_btn }}"
                   continue_on_error: true
 
       # ---------------- advisor blind while open --------------------------
@@ -314,7 +337,7 @@ actions:
                 - action: "{{ repeat.item }}"
                   data:
                     title: 🪟 Window advisor can't see the weather
-                    message: "{{ reason }}. Windows are still flagged open."
+                    message: "{{ reason }}. Windows are still open. {{ open_names }}"
                     data:
                       tag: "{{ ik }}_window_close"
                       group: "{{ ik }}_windows"
@@ -328,16 +351,14 @@ actions:
               sequence:
                 - action: "{{ repeat.item }}"
                   data:
-                    title: 🪟 Windows are flagged open
-                    message: The alarm was set to Away while the windows are flagged open.
+                    title: 🪟 Windows are open
+                    message: "The alarm was set to Away with windows open. {{ open_names }}"
                     data:
                       tag: "{{ ik }}_window_close"
                       group: "{{ ik }}_windows"
                       push:
                         interruption-level: time-sensitive
-                      actions:
-                        - action: "{{ IK }}_WINDOWS_CLOSED"
-                          title: They're closed
+                      actions: "{{ closed_btn }}"
                   continue_on_error: true
 
       # ---------------- time to close -------------------------------------
@@ -345,8 +366,8 @@ actions:
       # and bad. Quiet hours deliver silently; skipped for 45 min after a
       # hazard push, which already said "close". "Crack them" counts as
       # good, so with thermostats this fires on heat headroom, not cold.
-      # Right after the windows are flagged open, wait until the advisor
-      # has seen it, if it tracks the toggle (it then judges with the
+      # Right after the windows open, wait until the advisor has seen it,
+      # if it tracks them (it then judges with the
       # stay-open limits and may well be good); its windows_open attribute
       # changing re-runs this.
       - conditions: >-
@@ -369,15 +390,13 @@ actions:
                 - action: "{{ repeat.item }}"
                   data:
                     title: 🪟 Time to close the windows
-                    message: "{{ reason }}. {{ summary }}."
+                    message: "{{ reason }}. {{ summary }}. {{ open_names }}"
                     data:
                       tag: "{{ ik }}_window_close"
                       group: "{{ ik }}_windows"
                       push:
                         interruption-level: "{{ 'passive' if quiet else 'active' }}"
-                      actions:
-                        - action: "{{ IK }}_WINDOWS_CLOSED"
-                          title: I closed them
+                      actions: "{{ closed_btn }}"
                   continue_on_error: true
 
       # ---------------- good time to open ---------------------------------
@@ -406,7 +425,7 @@ actions:
                     data:
                       tag: "{{ ik }}_window_open"
                       group: "{{ ik }}_windows"
-                      actions:
-                        - action: "{{ IK }}_WINDOWS_OPENED_{{ stamp }}"
-                          title: I opened them
+                      actions: >-
+                        {{ [{'action': IK ~ '_WINDOWS_OPENED_' ~ stamp, 'title': 'I opened them'}]
+                           if toggles else [] }}
                   continue_on_error: true

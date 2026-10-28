@@ -82,12 +82,16 @@ the looser "stay" limits after 20 min of good, back after 10 min of bad.
 3. The sensor's attributes are large (~6 KB, every minute). Keep them out of the
    recorder, e.g. `recorder: exclude: entity_globs: [sensor.*_trace]` (hence the
    name above).
-4. Create a Text helper (max length 255) and an Input Boolean "Windows open",
-   then add an automation from the Window Advisor Notifications blueprint.
+4. Create a Text helper (max length 255), then add an automation from the
+   Window Advisor Notifications blueprint.
 
-**Windows open** (optional, recommended): give the advisor the same toggle the
-notifications use. While it's on, the advice answers "should I close?" with the
-looser stay-open limits, whether or not it suggested opening.
+**Windows open** (optional, recommended): window sensors, a group of them
+(Settings → Helpers → Group → Binary sensor group), or an Input Boolean you
+flip yourself; any one on counts as open. Give the advisor and the
+notifications the same ones. Close pushes name the open windows; with a toggle
+they also get "I opened them" / "I closed them" buttons. While any is open, the
+advice answers "should I close?" with the looser stay-open limits, whether or
+not it suggested opening.
 
 **Thermostats** (optional): with them, the windows may stay open as long as the
 house stays between the setpoints. Cold outside means "crack them"; warm outside

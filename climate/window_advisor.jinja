@@ -164,7 +164,7 @@
   {#- Warm / total heat only soft-fail while staying open with the cool
       setpoint watched. -#}
   {#- Comfort band: only while the windows are known to be open (cfg
-      windows_open, from the toggle), not merely because the advice was
+      windows_open, from the sensors or toggle), not merely because the advice was
       good, so a closed house still gets its next "open" suggestion. -#}
   {%- set band = cool is not none and stay and c.get('windows_open') is true -%}
   {%- set warm_soft = band -%}
