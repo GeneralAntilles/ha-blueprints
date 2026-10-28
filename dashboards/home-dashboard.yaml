@@ -29,7 +29,9 @@ views:
     sections:
       # Invisible when all is well: the whole section renders only if at
       # least one signal is active, and each card gates on its own signal.
+      # Full width so it doesn't shift the other sections when it appears.
       - type: grid
+        column_span: 4
         visibility:
           - condition: or
             conditions:
@@ -319,7 +321,7 @@ views:
       - type: grid
         cards:
           - type: heading
-            heading: Climate & Air
+            heading: Climate
             icon: mdi:thermostat
           - type: tile
             entity: climate.downstairs
@@ -420,30 +422,6 @@ views:
                 statistics:
                   type: mean
                   period: hour
-          - type: tile
-            entity: sensor.airgradient_living_room_carbon_dioxide
-            name: Living Room CO2
-          - type: tile
-            entity: sensor.bedroom_co2_carbon_dioxide
-            name: Bedroom CO2
-          - type: tile
-            entity: sensor.office_air_quality_monitor_carbon_dioxide
-            name: Office CO2
-          - type: tile
-            entity: sensor.guest_bedroom_air_quality_monitor_carbon_dioxide
-            name: Guest Bedroom CO2
-          # Downstairs = the Living Room AirGradient (only main-floor PM2.5);
-          # Upstairs = Sensor Group helper, max of the Office + Guest Bedroom
-          # ALPSTUGAs. 0.0 is a real reading, not a dead sensor.
-          - type: tile
-            entity: sensor.airgradient_living_room_pm2_5
-            name: Downstairs PM2.5
-          - type: tile
-            entity: sensor.upstairs_pm2_5
-            name: Upstairs PM2.5
-          - type: tile
-            entity: sensor.downstairs_thermostat_ecobee_volatile_organic_compounds
-            name: Kitchen VOC
       - type: grid
         cards:
           - type: heading
@@ -526,6 +504,37 @@ views:
                 show:
                   legend_value: false
                   in_header: raw
+      # Split out of Climate & Air 2026-10-28 so the first row of sections
+      # evens out (Climate & Air was twice the height of Lights/Outside).
+      - type: grid
+        cards:
+          - type: heading
+            heading: Air Quality
+            icon: mdi:air-filter
+          - type: tile
+            entity: sensor.airgradient_living_room_carbon_dioxide
+            name: Living Room CO2
+          - type: tile
+            entity: sensor.bedroom_co2_carbon_dioxide
+            name: Bedroom CO2
+          - type: tile
+            entity: sensor.office_air_quality_monitor_carbon_dioxide
+            name: Office CO2
+          - type: tile
+            entity: sensor.guest_bedroom_air_quality_monitor_carbon_dioxide
+            name: Guest Bedroom CO2
+          # Downstairs = the Living Room AirGradient (only main-floor PM2.5);
+          # Upstairs = Sensor Group helper, max of the Office + Guest Bedroom
+          # ALPSTUGAs. 0.0 is a real reading, not a dead sensor.
+          - type: tile
+            entity: sensor.airgradient_living_room_pm2_5
+            name: Downstairs PM2.5
+          - type: tile
+            entity: sensor.upstairs_pm2_5
+            name: Upstairs PM2.5
+          - type: tile
+            entity: sensor.downstairs_thermostat_ecobee_volatile_organic_compounds
+            name: Kitchen VOC
       - type: grid
         cards:
           - type: heading
