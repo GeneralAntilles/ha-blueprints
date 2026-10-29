@@ -7,7 +7,9 @@
 # editing this file.
 # Light tiles call script.room_light_toggle: on-tap turns the room off if
 # anything is on, else recalls the room's Natural Light scene. Hold any tile
-# for more-info/brightness.
+# for more-info/brightness. Room tiles pass area_target (every light in the
+# area, so new Z-Wave/Matter lights join automatically) plus the Hue room
+# group. Keep lights' areas right in the registry and the tiles follow.
 ---
 views:
   - title: Home
@@ -195,7 +197,12 @@ views:
               action: perform-action
               perform_action: script.room_light_toggle
               data:
-                light_target: light.home
+                # Hue zone + the floor groups, so Z-Wave/Matter/Nanoleaf
+                # lights turn off too.
+                light_target:
+                  - light.home
+                  - light.downstairs_lights
+                  - light.upstairs_lights
                 scene_entity: scene.home_natural_light_6
             icon_tap_action: *everything_toggle
             hold_action:
@@ -247,6 +254,7 @@ views:
               perform_action: script.room_light_toggle
               data:
                 light_target: light.living_room
+                area_target: living_room
                 scene_entity: scene.living_room_natural_light_2
             icon_tap_action: *living_room_toggle
             hold_action:
@@ -277,6 +285,7 @@ views:
               perform_action: script.room_light_toggle
               data:
                 light_target: light.kitchen
+                area_target: kitchen
                 scene_entity: scene.kitchen_natural_light
             icon_tap_action: *kitchen_toggle
             hold_action:
@@ -289,6 +298,7 @@ views:
               perform_action: script.room_light_toggle
               data:
                 light_target: light.bedroom
+                area_target: bedroom
                 scene_entity: scene.bedroom_natural_light_7
             icon_tap_action: *bedroom_toggle
             hold_action:
@@ -301,6 +311,7 @@ views:
               perform_action: script.room_light_toggle
               data:
                 light_target: light.office
+                area_target: office
                 scene_entity: scene.office_natural_light_4
             icon_tap_action: *office_toggle
             hold_action:
@@ -330,6 +341,7 @@ views:
               data:
                 # No Natural Light scene exists for this room -> plain turn_on
                 light_target: light.guest_room
+                area_target: guest_bedroom
             icon_tap_action: *guest_toggle
             hold_action:
               action: more-info
@@ -344,6 +356,7 @@ views:
               perform_action: script.room_light_toggle
               data:
                 light_target: light.outside
+                area_target: outside
                 scene_entity: scene.outside_natural_light_10
             icon_tap_action: *outside_toggle
             hold_action:
