@@ -35,6 +35,7 @@ HELPERS: list[dict[str, str]] = [
     {"name": "Guest Bedroom Asleep", "icon": "mdi:bed-outline"},
     {"name": "Guest Staying", "icon": "mdi:account-multiple"},
     {"name": "House Sleep Override", "icon": "mdi:sleep"},
+    {"name": "House Sleep Applied", "icon": "mdi:home-lock"},
 ]
 
 

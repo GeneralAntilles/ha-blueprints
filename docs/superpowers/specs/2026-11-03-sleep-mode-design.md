@@ -240,6 +240,13 @@ forgotten-flag anti-goal.
   Wake runs in any mode.
 - Any bedroom waking clears the override.
 - Repeat Sleep/Wake presses re-apply that room's effects.
+- Second Codex pass: `input_boolean.house_sleep_applied` latch, so the
+  house tier converges after unavailable blips (sleep applies once, wake
+  only undoes an applied tier); push buttons act only while the prompt is
+  still current; the guest "left" branch checks Guest Staying is still off.
+- **Arriving home from Away clears the master bedroom's sleep flag**
+  (designer's call). It replaces the earlier "mode back to sleep"
+  reconcile, which left a stale flag that blocked the next bedtime.
 - Operating rule, not a fix: an unflagged guest is invisible (same as
   today's Good Night). Guest Staying is the check-in.
 
@@ -251,6 +258,5 @@ The anti-goal "house stuck in sleep all day" is accepted as a known gap
 for this version. Keep the wake path in one place (the room flags), so a
 later backstop is one trigger that turns flags off.
 
-Known effect: if nobody presses wake and the residents leave, returning
-from Away puts the mode back to `sleep` (reconcile), not `normal`, until
-someone presses wake.
+Known effect: if nobody presses wake and the residents leave, arriving
+home from Away counts as waking up.

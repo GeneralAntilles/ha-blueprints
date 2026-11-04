@@ -36,9 +36,11 @@ def render(tpl: str, variables: dict[str, object]) -> object:
         return raw.strip()
 
 
-def branch(asleep_now: str, trig: str, mode: str) -> str | None:
-    """First branch whose condition holds, as HA's choose would pick it."""
-    v = {"asleep_now": asleep_now, "trig": trig, "mode": mode}
+def branch(asleep_now: str, trig: str, mode: str, applied: bool = False) -> str | None:
+    """First branch whose condition holds, as HA's choose would pick it.
+    The Back branch reads the master flag live; MATRIX cases with trig
+    'back' therefore depend on it being off during the test."""
+    v = {"asleep_now": asleep_now, "trig": trig, "mode": mode, "applied": applied}
     for name in BRANCHES:
         if render(COND[name], v) is True:
             return name
@@ -46,21 +48,23 @@ def branch(asleep_now: str, trig: str, mode: str) -> str | None:
 
 
 # (asleep_now, trig, mode) -> branch
-MATRIX: list[tuple[tuple[str, str, str], str | None]] = [
-    (("on", "sleep", "normal"), "Sleep"),
-    (("on", "sleep", "away"), None),                 # Away owns the house
-    (("on", "sleep", "party"), None),
-    (("off", "sleep", "normal"), None),              # stale queued sleep run
-    (("unavailable", "sleep", "normal"), None),
-    (("on", "party_over", "normal"), "Sleep"),       # party ended, all in bed
-    (("on", "back", "normal"), "Back from Away with the house asleep - mode only"),
-    (("off", "back", "normal"), None),
-    (("off", "wake", "normal"), "Wake"),
-    (("off", "wake", "away"), "Wake"),               # wake is never dropped
-    (("on", "wake", "sleep"), None),                 # stale queued wake run
-    (("unavailable", "wake", "sleep"), None),
-    (("on", "manual", "sleep"), "Sleep"),            # automation.trigger converges
-    (("off", "manual", "sleep"), "Wake"),
+# (asleep_now, trig, mode, applied) -> branch
+MATRIX: list[tuple[tuple[str, str, str, bool], str | None]] = [
+    (("on", "sleep", "normal", False), "Sleep"),
+    (("on", "sleep", "normal", True), None),          # restart: unavailable -> on, tier already in effect
+    (("on", "sleep", "away", False), None),           # Away owns the house
+    (("on", "sleep", "party", False), None),
+    (("off", "sleep", "normal", False), "Wake"),      # stale queued sleep run converges to wake (clears override only)
+    (("unavailable", "sleep", "normal", False), None),
+    (("on", "party_over", "normal", False), "Sleep"), # party ended, all in bed
+    (("on", "party_over", "normal", True), None),
+    (("off", "back", "normal", False), None),         # master flag off: nothing to do
+    (("off", "wake", "normal", True), "Wake"),
+    (("off", "wake", "away", True), "Wake"),          # wake is never dropped
+    (("on", "wake", "sleep", True), None),            # stale queued wake run
+    (("unavailable", "wake", "sleep", True), None),
+    (("on", "manual", "sleep", True), "Sleep"),       # repeat press re-applies
+    (("off", "manual", "sleep", True), "Wake"),
 ]
 
 

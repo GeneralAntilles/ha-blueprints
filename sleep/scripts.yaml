@@ -21,6 +21,12 @@ ryan_bedroom_sleep:
             entity_id: automation.mode_master_bedroom_sleep_wake
           data:
             skip_condition: true
+        - alias: Re-check the house (applies the house tier if it was missed)
+          action: automation.trigger
+          target:
+            entity_id: automation.mode_house_sleep_wake
+          data:
+            skip_condition: true
       else:
         - action: input_boolean.turn_on
           target:
@@ -81,6 +87,12 @@ guest_bedroom_sleep:
           action: automation.trigger
           target:
             entity_id: automation.mode_guest_bedroom_sleep_wake
+          data:
+            skip_condition: true
+        - alias: Re-check the house (applies the house tier if it was missed)
+          action: automation.trigger
+          target:
+            entity_id: automation.mode_house_sleep_wake
           data:
             skip_condition: true
       else:

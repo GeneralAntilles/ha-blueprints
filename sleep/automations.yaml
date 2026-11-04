@@ -126,6 +126,9 @@
         - conditions:
             - condition: trigger
               id: left
+            - condition: state
+              entity_id: input_boolean.guest_staying
+              state: 'off'
           sequence:
             - alias: Guest left - clear the guest room's sleep flag
               action: input_boolean.turn_off
@@ -179,28 +182,30 @@
   description: >-
     House tier, converging on binary_sensor.house_asleep (on when every
     occupied bedroom is asleep; unavailable while any input is missing,
-    see sleep/house_asleep.jinja). Every decision uses the state at the
-    moment the run executes, never the trigger that queued it. Sleep
-    (normal or sleep mode only; also when Party ends with everyone
-    asleep): mode to sleep, every light off (light.home in one Hue
+    see sleep/house_asleep.jinja) and input_boolean.house_sleep_applied
+    (on while the sleep tier is in effect). Every decision uses the state
+    when the run executes. Sleep, when the house is asleep and the tier is
+    not yet applied (normal or sleep mode; also when Party ends with
+    everyone asleep, or bedtime happened while the sensor was
+    unavailable): mode to sleep, every light off (light.home in one Hue
     command; with House Sleep Override on and the guest room still awake,
     everything in light.home except the guest room's lights), common
     non-Hue lights, doors locked, HomePods stopped, Apple TVs off,
     AirGradient display 0, office ALPSTUGA and kitchen display off,
-    upstairs Ecobee to sleep. Away ending with the house asleep sets the
-    mode to sleep only (someone just walked in). Wake (first bedroom up,
-    any mode): mode to normal if it was sleep, screens back (AirGradient
-    49), upstairs Ecobee back to its schedule unless Away, override
-    cleared. No lights are turned on.
+    upstairs Ecobee to sleep. A manual run re-applies it. Back from Away
+    with the master bedroom still flagged asleep: arriving home counts as
+    waking up (the flag is cleared). Wake (house no longer asleep, any
+    mode, from off or unavailable): override cleared; if the tier was
+    applied, mode back to normal (if sleep), screens back (AirGradient
+    49), upstairs Ecobee back to its schedule unless Away. No lights are
+    turned on.
   triggers:
     - trigger: state
       entity_id: binary_sensor.house_asleep
-      from: 'off'
       to: 'on'
       id: sleep
     - trigger: state
       entity_id: binary_sensor.house_asleep
-      from: 'on'
       to: 'off'
       id: wake
     - trigger: state
@@ -221,6 +226,7 @@
              else 'manual' }}
         mode: "{{ states('input_select.house_mode') }}"
         asleep_now: "{{ states('binary_sensor.house_asleep') }}"
+        applied: "{{ is_state('input_boolean.house_sleep_applied', 'on') }}"
     - choose:
         - alias: Sleep
           conditions:
@@ -228,7 +234,8 @@
               value_template: >-
                 {{ asleep_now == 'on'
                    and trig in ['sleep', 'party_over', 'manual']
-                   and mode in ['normal', 'sleep'] }}
+                   and mode in ['normal', 'sleep']
+                   and (not applied or trig == 'manual') }}
           sequence:
             - variables:
                 override: >-
@@ -242,6 +249,10 @@
                   {% else %}
                     {{ ['light.home'] }}
                   {% endif %}
+            - alias: Sleep tier in effect
+              action: input_boolean.turn_on
+              target:
+                entity_id: input_boolean.house_sleep_applied
             - parallel:
                 - alias: House mode to sleep
                   action: input_select.select_option
@@ -324,23 +335,33 @@
                     entity_id: climate.upstairs_thermostat_ecobee
                   data:
                     preset_mode: sleep
-        - alias: Back from Away with the house asleep - mode only
+        - alias: Back from Away - arriving home counts as waking up
           conditions:
             - condition: template
               value_template: >-
-                {{ asleep_now == 'on' and trig == 'back' and mode == 'normal' }}
+                {{ trig == 'back'
+                   and is_state('input_boolean.master_bedroom_asleep', 'on') }}
           sequence:
-            - action: input_select.select_option
+            - action: input_boolean.turn_off
               target:
-                entity_id: input_select.house_mode
-              data:
-                option: sleep
+                entity_id: input_boolean.master_bedroom_asleep
         - alias: Wake
           conditions:
             - condition: template
               value_template: >-
-                {{ asleep_now == 'off' and trig in ['wake', 'manual'] }}
+                {{ asleep_now == 'off' and trig != 'back' }}
           sequence:
+            - alias: Clear Sleep House Anyway
+              action: input_boolean.turn_off
+              target:
+                entity_id: input_boolean.house_sleep_override
+            - condition: template
+              alias: Only undo a sleep tier that actually ran
+              value_template: "{{ applied }}"
+            - alias: Sleep tier no longer in effect
+              action: input_boolean.turn_off
+              target:
+                entity_id: input_boolean.house_sleep_applied
             - parallel:
                 - if:
                     - condition: template
@@ -379,10 +400,6 @@
                       data:
                         entity_id: climate.upstairs_thermostat_ecobee
                         resume_all: true
-                - alias: Clear Sleep House Anyway
-                  action: input_boolean.turn_off
-                  target:
-                    entity_id: input_boolean.house_sleep_override
   mode: queued
 
 - id: mode_house_sleep_waiting_prompt
@@ -473,9 +490,13 @@
               id: anyway
           sequence:
             - if:
-                - condition: state
-                  entity_id: input_boolean.master_bedroom_asleep
-                  state: 'on'
+                - condition: template
+                  alias: Prompt still current (master asleep, house awake, someone waiting)
+                  value_template: >-
+                    {{ is_state('input_boolean.master_bedroom_asleep', 'on')
+                       and is_state('binary_sensor.house_asleep', 'off')
+                       and states('sensor.house_asleep_waiting') not in
+                           ['none', 'unknown', 'unavailable', ''] }}
               then:
                 - action: input_boolean.turn_on
                   target:
@@ -484,9 +505,17 @@
             - condition: trigger
               id: left
           sequence:
-            - action: input_boolean.turn_off
-              target:
-                entity_id: input_boolean.guest_staying
+            - if:
+                - condition: template
+                  alias: Prompt still current and it is the guest room waiting
+                  value_template: >-
+                    {{ is_state('input_boolean.master_bedroom_asleep', 'on')
+                       and is_state('binary_sensor.house_asleep', 'off')
+                       and 'Guest Bedroom' in states('sensor.house_asleep_waiting') }}
+              then:
+                - action: input_boolean.turn_off
+                  target:
+                    entity_id: input_boolean.guest_staying
     - if:
         - condition: trigger
           id:
