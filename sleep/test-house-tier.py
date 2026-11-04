@@ -57,7 +57,7 @@ MATRIX: list[tuple[tuple[str, str, str, bool], str | None]] = [
     (("off", "sleep", "normal", False), "Wake"),      # stale queued sleep run converges to wake (clears override only)
     (("unavailable", "sleep", "normal", False), None),
     (("on", "party_over", "normal", False), "Sleep"), # party ended, all in bed
-    (("on", "party_over", "normal", True), None),
+    (("on", "party_over", "normal", True), "Sleep"),  # party over re-applies
     (("off", "back", "normal", False), None),         # master flag off: nothing to do
     (("off", "wake", "normal", True), "Wake"),
     (("off", "wake", "away", True), "Wake"),          # wake is never dropped

@@ -197,7 +197,7 @@
     waking up (the flag is cleared). Wake (house no longer asleep, any
     mode, from off or unavailable): override cleared; if the tier was
     applied, mode back to normal (if sleep), screens back (AirGradient
-    49), upstairs Ecobee back to its schedule unless Away. No lights are
+    49), upstairs Ecobee back to its schedule. No lights are
     turned on.
   triggers:
     - trigger: state
@@ -235,7 +235,7 @@
                 {{ asleep_now == 'on'
                    and trig in ['sleep', 'party_over', 'manual']
                    and mode in ['normal', 'sleep']
-                   and (not applied or trig == 'manual') }}
+                   and (not applied or trig in ['manual', 'party_over']) }}
           sequence:
             - variables:
                 override: >-
@@ -249,10 +249,6 @@
                   {% else %}
                     {{ ['light.home'] }}
                   {% endif %}
-            - alias: Sleep tier in effect
-              action: input_boolean.turn_on
-              target:
-                entity_id: input_boolean.house_sleep_applied
             - parallel:
                 - alias: House mode to sleep
                   action: input_select.select_option
@@ -335,11 +331,16 @@
                     entity_id: climate.upstairs_thermostat_ecobee
                   data:
                     preset_mode: sleep
+            - alias: Sleep tier in effect (after the effects, so an interrupted run retries)
+              action: input_boolean.turn_on
+              target:
+                entity_id: input_boolean.house_sleep_applied
         - alias: Back from Away - arriving home counts as waking up
           conditions:
             - condition: template
               value_template: >-
-                {{ trig == 'back'
+                {{ trig == 'back' and mode == 'normal'
+                   and is_state('input_boolean.home_away', 'off')
                    and is_state('input_boolean.master_bedroom_asleep', 'on') }}
           sequence:
             - action: input_boolean.turn_off
@@ -358,10 +359,6 @@
             - condition: template
               alias: Only undo a sleep tier that actually ran
               value_template: "{{ applied }}"
-            - alias: Sleep tier no longer in effect
-              action: input_boolean.turn_off
-              target:
-                entity_id: input_boolean.house_sleep_applied
             - parallel:
                 - if:
                     - condition: template
@@ -390,16 +387,16 @@
                   continue_on_error: true
                   target:
                     entity_id: light.kitchen_info_display_display_backlight
-                - if:
-                    - condition: template
-                      value_template: "{{ mode != 'away' }}"
-                  then:
-                    - alias: Upstairs Ecobee back to its schedule
-                      action: ecobee.resume_program
-                      continue_on_error: true
-                      data:
-                        entity_id: climate.upstairs_thermostat_ecobee
-                        resume_all: true
+                - alias: Upstairs Ecobee back to its schedule
+                  action: ecobee.resume_program
+                  continue_on_error: true
+                  data:
+                    entity_id: climate.upstairs_thermostat_ecobee
+                    resume_all: true
+            - alias: Sleep tier no longer in effect (after the effects)
+              action: input_boolean.turn_off
+              target:
+                entity_id: input_boolean.house_sleep_applied
   mode: queued
 
 - id: mode_house_sleep_waiting_prompt
