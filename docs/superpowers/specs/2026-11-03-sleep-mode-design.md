@@ -1,6 +1,6 @@
 # Sleep Mode: per-bedroom sleep, house-wide sleep when everyone's down
 
-Date: 2026-11-03. Status: draft for review.
+Date: 2026-11-03. Status: implemented and deployed 2026-11-04 (see sleep/README.md).
 
 ## Why
 
