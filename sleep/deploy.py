@@ -130,6 +130,39 @@ def cmd_helpers(dry: bool) -> None:
             print(f"  created {h['name']} ({res.get('id')})")
 
 
+TEMPLATE_HELPERS: list[tuple[str, str, str]] = [
+    # (title, menu step, final expression appended to house_asleep.jinja)
+    ("House Asleep", "binary_sensor", "{{ asleep }}"),
+    ("House Asleep Waiting", "sensor", "{{ waiting_text }}"),
+]
+
+
+def cmd_template_helper(dry: bool) -> None:
+    common = (HERE / "house_asleep.jinja").read_text()
+    entries = rest("GET", "/api/config/config_entries/entry?domain=template") or []
+    by_title = {e["title"]: e["entry_id"] for e in entries}
+    for title, step, tail in TEMPLATE_HELPERS:
+        state = common + tail
+        if dry:
+            print(f"  would {'update' if title in by_title else 'create'} {title}")
+            continue
+        if title in by_title:
+            flow = rest("POST", "/api/config/config_entries/options/flow",
+                        {"handler": by_title[title], "show_advanced_options": False})
+            res = rest("POST", f"/api/config/config_entries/options/flow/{flow['flow_id']}",
+                       {"state": state})
+        else:
+            flow = rest("POST", "/api/config/config_entries/flow",
+                        {"handler": "template", "show_advanced_options": False})
+            fid = flow["flow_id"]
+            rest("POST", f"/api/config/config_entries/flow/{fid}", {"next_step_id": step})
+            res = rest("POST", f"/api/config/config_entries/flow/{fid}",
+                       {"name": title, "state": state})
+        if res.get("type") != "create_entry":
+            raise RuntimeError(f"{title}: {res}")
+        print(f"  {'updated' if title in by_title else 'created'} {title}")
+
+
 def cmd_push(kind: str, idents: list[str]) -> None:
     if kind == "automations":
         items = {a["id"]: a for a in yaml.safe_load((HERE / "automations.yaml").read_text())}
@@ -183,7 +216,6 @@ def main(argv: list[str]) -> None:
     if c == "helpers":
         cmd_helpers("--dry-run" in rest_args)
     elif c == "template-helper":
-        from template_helper import cmd_template_helper  # type: ignore[import-not-found]
         cmd_template_helper("--dry-run" in rest_args)
     elif c == "push":
         cmd_push(rest_args[0], rest_args[1:])

@@ -47,3 +47,36 @@ ryan_bedroom_wake_up:
             entity_id: input_select.house_mode
           data:
             option: normal
+
+guest_bedroom_sleep:
+  alias: Guest Bedroom Sleep
+  icon: mdi:sleep
+  mode: single
+  description: >-
+    Guest bedtime: marks a guest as staying and the guest room asleep. The
+    room effects (white noise, lights, display, switch LEDs) follow
+    input_boolean.guest_bedroom_asleep.
+  sequence:
+    - action: input_boolean.turn_on
+      target:
+        entity_id:
+          - input_boolean.guest_staying
+          - input_boolean.guest_bedroom_asleep
+
+guest_bedroom_wake_up:
+  alias: Guest Bedroom Wake Up
+  icon: mdi:sleep-off
+  mode: single
+  description: >-
+    Guest morning: clears input_boolean.guest_bedroom_asleep (white noise
+    and display follow it) and recalls Guest Room Natural Light.
+  sequence:
+    - parallel:
+        - action: input_boolean.turn_off
+          target:
+            entity_id: input_boolean.guest_bedroom_asleep
+        - alias: Guest room Natural Light
+          action: scene.turn_on
+          continue_on_error: true
+          target:
+            entity_id: scene.guest_room_natural_light_15

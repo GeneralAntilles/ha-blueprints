@@ -83,3 +83,78 @@
                     entity_id: climate.downstairs_thermostat_ecobee
                     resume_all: false
   mode: queued
+
+- id: mode_guest_bedroom_sleep_wake
+  alias: 'Mode: Guest Bedroom - Sleep/Wake'
+  description: >-
+    Room tier for the guest bedroom, driven only by
+    input_boolean.guest_bedroom_asleep. Sleep: white noise on, guest room
+    lights off, ALPSTUGA display off. Wake: white noise off, display on
+    (lights-on stays in script.guest_bedroom_wake_up). Guest Staying
+    turning off ("Guest left") clears the flag so a stale one cannot
+    carry over to the next guest; only on off, because the guest sleep
+    script turns both on together. Switch LEDs follow the flag via the
+    Guest Bedroom Switch LED instance.
+  triggers:
+    - trigger: state
+      entity_id: input_boolean.guest_bedroom_asleep
+      from: 'off'
+      to: 'on'
+      id: sleep
+    - trigger: state
+      entity_id: input_boolean.guest_bedroom_asleep
+      from: 'on'
+      to: 'off'
+      id: wake
+    - trigger: state
+      entity_id: input_boolean.guest_staying
+      from: 'on'
+      to: 'off'
+      id: left
+  conditions: []
+  actions:
+    - choose:
+        - conditions:
+            - condition: trigger
+              id: sleep
+          sequence:
+            - parallel:
+                - alias: White noise on
+                  action: switch.turn_on
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.guest_bedroom_white_noise
+                - alias: Guest room lights off
+                  action: light.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: light.guest_room
+                - alias: Guest room ALPSTUGA display off
+                  action: switch.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.guest_bedroom_air_quality_monitor_display
+        - conditions:
+            - condition: trigger
+              id: wake
+          sequence:
+            - parallel:
+                - alias: White noise off
+                  action: switch.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.guest_bedroom_white_noise
+                - alias: Guest room ALPSTUGA display on
+                  action: switch.turn_on
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.guest_bedroom_air_quality_monitor_display
+        - conditions:
+            - condition: trigger
+              id: left
+          sequence:
+            - alias: Guest left - clear the guest room's sleep flag
+              action: input_boolean.turn_off
+              target:
+                entity_id: input_boolean.guest_bedroom_asleep
+  mode: queued
