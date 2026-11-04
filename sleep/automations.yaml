@@ -1,0 +1,85 @@
+# Sleep mode automations (reference copies of the live UI automations;
+# pushed with `sleep/deploy.py push automations <id>`). Not a blueprint
+# folder: keep this file out of the repo root (sync.sh copies root *.yaml
+# into blueprints/automation/).
+---
+- id: mode_master_bedroom_sleep_wake
+  alias: 'Mode: Master Bedroom - Sleep/Wake'
+  description: >-
+    Room tier for the master bedroom, driven only by
+    input_boolean.master_bedroom_asleep (scripts and Good Night just flip
+    the flag). Sleep: white noise on, bedroom Hue + overhead off, bug
+    zapper off, downstairs Ecobee to its sleep preset. Wake: white noise
+    off, bug zapper on, downstairs Ecobee handed back to its schedule.
+    Lights-on at wake stays in script.ryan_bedroom_wake_up, so clearing
+    the flag any other way never turns lights on. Switch LEDs follow the
+    flag via the Master Bedroom Switch LED instance. Explicit from/to so
+    restarts never fire it.
+  triggers:
+    - trigger: state
+      entity_id: input_boolean.master_bedroom_asleep
+      from: 'off'
+      to: 'on'
+      id: sleep
+    - trigger: state
+      entity_id: input_boolean.master_bedroom_asleep
+      from: 'on'
+      to: 'off'
+      id: wake
+  conditions: []
+  actions:
+    - choose:
+        - conditions:
+            - condition: trigger
+              id: sleep
+          sequence:
+            - parallel:
+                - alias: White noise on
+                  action: switch.turn_on
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.master_bedroom_white_noise
+                - alias: Bedroom Hue lights off
+                  action: light.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: light.bedroom
+                - alias: Bedroom overhead (HS-WX300) off
+                  action: light.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: light.bedroom_dimmer
+                - alias: Bug zapper off
+                  action: switch.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.bug_zapper
+                - alias: Downstairs Ecobee to sleep
+                  action: climate.set_preset_mode
+                  continue_on_error: true
+                  target:
+                    entity_id: climate.downstairs_thermostat_ecobee
+                  data:
+                    preset_mode: sleep
+        - conditions:
+            - condition: trigger
+              id: wake
+          sequence:
+            - parallel:
+                - alias: White noise off
+                  action: switch.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.master_bedroom_white_noise
+                - alias: Bug zapper on
+                  action: switch.turn_on
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.bug_zapper
+                - alias: Downstairs Ecobee back to its schedule
+                  action: ecobee.resume_program
+                  continue_on_error: true
+                  data:
+                    entity_id: climate.downstairs_thermostat_ecobee
+                    resume_all: false
+  mode: queued

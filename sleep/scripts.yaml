@@ -1,0 +1,49 @@
+# Sleep mode scripts (reference copies of the live UI scripts, keyed by
+# object_id; pushed with `sleep/deploy.py push scripts <object_id>`).
+---
+ryan_bedroom_sleep:
+  alias: Bedroom Sleep
+  icon: mdi:sleep
+  mode: single
+  description: >-
+    Master bedroom to sleep: sets input_boolean.master_bedroom_asleep. The
+    room effects (white noise, lights, bug zapper, Ecobee, switch LEDs)
+    follow the flag.
+  sequence:
+    - action: input_boolean.turn_on
+      target:
+        entity_id: input_boolean.master_bedroom_asleep
+    # removed in Task 3 (house_asleep drives the mode)
+    - action: input_select.select_option
+      target:
+        entity_id: input_select.house_mode
+      data:
+        option: sleep
+
+ryan_bedroom_wake_up:
+  alias: Bedroom Wake Up
+  icon: mdi:sleep-off
+  mode: single
+  description: >-
+    Master bedroom wake: clears input_boolean.master_bedroom_asleep (white
+    noise, bug zapper, Ecobee and LEDs follow it) and turns the bedroom
+    lights on at the time-of-day level.
+  sequence:
+    - parallel:
+        - action: input_boolean.turn_off
+          target:
+            entity_id: input_boolean.master_bedroom_asleep
+        - action: script.ryan_bedroom_lights_time_of_day
+        - alias: >-
+            Bedroom overhead on at the time-of-day level (via the wall
+            dimmer's Room On hook)
+          action: input_button.press
+          continue_on_error: true
+          target:
+            entity_id: input_button.bedroom_overhead_on
+        # removed in Task 3 (house_asleep drives the mode)
+        - action: input_select.select_option
+          target:
+            entity_id: input_select.house_mode
+          data:
+            option: normal
