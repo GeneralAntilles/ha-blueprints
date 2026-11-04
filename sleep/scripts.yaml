@@ -10,15 +10,21 @@ ryan_bedroom_sleep:
     room effects (white noise, lights, bug zapper, Ecobee, switch LEDs)
     follow the flag.
   sequence:
-    - action: input_boolean.turn_on
-      target:
-        entity_id: input_boolean.master_bedroom_asleep
-    # removed in Task 3 (house_asleep drives the mode)
-    - action: input_select.select_option
-      target:
-        entity_id: input_select.house_mode
-      data:
-        option: sleep
+    - if:
+        - condition: state
+          entity_id: input_boolean.master_bedroom_asleep
+          state: 'on'
+      then:
+        - alias: Already asleep - re-apply the room's sleep effects
+          action: automation.trigger
+          target:
+            entity_id: automation.mode_master_bedroom_sleep_wake
+          data:
+            skip_condition: true
+      else:
+        - action: input_boolean.turn_on
+          target:
+            entity_id: input_boolean.master_bedroom_asleep
 
 ryan_bedroom_wake_up:
   alias: Bedroom Wake Up
@@ -30,9 +36,21 @@ ryan_bedroom_wake_up:
     lights on at the time-of-day level.
   sequence:
     - parallel:
-        - action: input_boolean.turn_off
-          target:
-            entity_id: input_boolean.master_bedroom_asleep
+        - if:
+            - condition: state
+              entity_id: input_boolean.master_bedroom_asleep
+              state: 'off'
+          then:
+            - alias: Already awake - re-apply the room's wake effects
+              action: automation.trigger
+              target:
+                entity_id: automation.mode_master_bedroom_sleep_wake
+              data:
+                skip_condition: true
+          else:
+            - action: input_boolean.turn_off
+              target:
+                entity_id: input_boolean.master_bedroom_asleep
         - action: script.ryan_bedroom_lights_time_of_day
         - alias: >-
             Bedroom overhead on at the time-of-day level (via the wall
@@ -41,12 +59,6 @@ ryan_bedroom_wake_up:
           continue_on_error: true
           target:
             entity_id: input_button.bedroom_overhead_on
-        # removed in Task 3 (house_asleep drives the mode)
-        - action: input_select.select_option
-          target:
-            entity_id: input_select.house_mode
-          data:
-            option: normal
 
 guest_bedroom_sleep:
   alias: Guest Bedroom Sleep
@@ -57,11 +69,23 @@ guest_bedroom_sleep:
     room effects (white noise, lights, display, switch LEDs) follow
     input_boolean.guest_bedroom_asleep.
   sequence:
-    - action: input_boolean.turn_on
-      target:
-        entity_id:
-          - input_boolean.guest_staying
-          - input_boolean.guest_bedroom_asleep
+    - if:
+        - condition: state
+          entity_id: input_boolean.guest_bedroom_asleep
+          state: 'on'
+      then:
+        - alias: Already asleep - re-apply the room's sleep effects
+          action: automation.trigger
+          target:
+            entity_id: automation.mode_guest_bedroom_sleep_wake
+          data:
+            skip_condition: true
+      else:
+        - action: input_boolean.turn_on
+          target:
+            entity_id:
+              - input_boolean.guest_staying
+              - input_boolean.guest_bedroom_asleep
 
 guest_bedroom_wake_up:
   alias: Guest Bedroom Wake Up
@@ -80,3 +104,16 @@ guest_bedroom_wake_up:
           continue_on_error: true
           target:
             entity_id: scene.guest_room_natural_light_15
+
+good_night:
+  alias: Good Night
+  icon: mdi:weather-night
+  mode: single
+  description: >-
+    Puts the master bedroom to sleep; the house follows when every
+    occupied bedroom is asleep (Mode: House - Sleep/Wake turns off the
+    lights, locks the doors, stops media and darkens the screens). Apple
+    Home's Good Night scene turns on input_boolean.good_night, which runs
+    this; so does the Hall remote's button 2 hold.
+  sequence:
+    - action: script.ryan_bedroom_sleep

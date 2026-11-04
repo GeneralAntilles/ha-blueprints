@@ -77,15 +77,20 @@ async def _ws(commands: list[dict[str, Any]]) -> list[Any]:
     import websockets
     ws_url = URL.replace("http", "ws", 1) + "/api/websocket"
     out: list[Any] = []
-    async with websockets.connect(ws_url, max_size=2**24) as ws:
-        await ws.recv()
+    async def recv() -> dict[str, Any]:
+        return json.loads(await asyncio.wait_for(ws.recv(), timeout=30))
+
+    async with websockets.connect(ws_url, max_size=2**24, open_timeout=15,
+                                  close_timeout=5) as ws:
+        if (await recv()).get("type") != "auth_required":
+            raise RuntimeError("websocket: expected auth_required")
         await ws.send(json.dumps({"type": "auth", "access_token": TOKEN}))
-        if json.loads(await ws.recv()).get("type") != "auth_ok":
+        if (await recv()).get("type") != "auth_ok":
             raise RuntimeError("websocket auth failed")
         for i, cmd in enumerate(commands, start=1):
             await ws.send(json.dumps({"id": i, **cmd}))
             while True:
-                msg = json.loads(await ws.recv())
+                msg = await recv()
                 if msg.get("id") == i and msg.get("type") == "result":
                     break
             if not msg.get("success"):
@@ -107,27 +112,57 @@ def backup(kind: str, ident: str) -> None:
           + ("" if cfg is not None else " (new)"))
 
 
+def entity_for(kind: str, ident: str) -> str | None:
+    """Runtime entity for a stored automation (by its id attribute) or script."""
+    if kind == "script":
+        return f"script.{ident}" if rest("GET", f"/api/states/script.{ident}") else None
+    for st in rest("GET", "/api/states"):
+        if st["entity_id"].startswith("automation.") and st["attributes"].get("id") == ident:
+            return st["entity_id"]
+    return None
+
+
+def write_and_verify(kind: str, ident: str, cfg: dict[str, Any] | None) -> None:
+    """Write (or delete when cfg is None), read back, reload explicitly, then
+    check the runtime entity exists (or is gone)."""
+    if cfg is None:
+        rest("DELETE", f"/api/config/{kind}/config/{ident}")
+    else:
+        rest("POST", f"/api/config/{kind}/config/{ident}", cfg)
+        live = rest("GET", f"/api/config/{kind}/config/{ident}")
+        want = {k: v for k, v in cfg.items() if k != "id"}
+        got = {k: v for k, v in (live or {}).items() if k != "id"}
+        if got != want:
+            raise RuntimeError(f"{kind}/{ident}: read-back differs from written config")
+    rest("POST", f"/api/services/{kind}/reload", {})
+    ent = entity_for(kind, ident)
+    if (ent is None) != (cfg is None):
+        raise RuntimeError(f"{kind}/{ident}: runtime entity {'missing' if cfg else 'still present'} after reload")
+    if ent and rest("GET", f"/api/states/{ent}")["state"] == "unavailable":
+        raise RuntimeError(f"{kind}/{ident}: {ent} is unavailable after reload (invalid config?)")
+
+
 def push(kind: str, ident: str, cfg: dict[str, Any]) -> None:
     backup(kind, ident)
-    rest("POST", f"/api/config/{kind}/config/{ident}", cfg)
-    live = rest("GET", f"/api/config/{kind}/config/{ident}")
-    want = {k: v for k, v in cfg.items() if k != "id"}
-    got = {k: v for k, v in (live or {}).items() if k != "id"}
-    if got != want:
-        raise RuntimeError(f"{kind}/{ident}: read-back differs from pushed config")
-    print(f"  pushed {kind}/{ident} (read-back ok)")
+    write_and_verify(kind, ident, cfg)
+    print(f"  pushed {kind}/{ident} (read-back + reload ok)")
 
 
 def cmd_helpers(dry: bool) -> None:
-    existing = {h["name"] for h in ws({"type": "input_boolean/list"})[0]}
+    existing = {h["id"]: h["name"] for h in ws({"type": "input_boolean/list"})[0]}
     for h in HELPERS:
-        if h["name"] in existing:
-            print(f"  exists  {h['name']}")
+        want_id = h["name"].lower().replace(" ", "_")
+        if want_id in existing:
+            print(f"  exists  input_boolean.{want_id}")
+        elif h["name"] in existing.values():
+            raise RuntimeError(f"a helper named {h['name']!r} exists with a different id")
         elif dry:
-            print(f"  would create {h['name']}")
+            print(f"  would create input_boolean.{want_id}")
         else:
             res = ws({"type": "input_boolean/create", **h})[0]
-            print(f"  created {h['name']} ({res.get('id')})")
+            if res.get("id") != want_id:
+                raise RuntimeError(f"created {res.get('id')}, expected {want_id}")
+            print(f"  created input_boolean.{want_id}")
 
 
 TEMPLATE_HELPERS: list[tuple[str, str, str]] = [
@@ -201,12 +236,8 @@ def cmd_restore(directory: str) -> None:
     for f in sorted(pathlib.Path(directory).glob("*.json")):
         kind, ident = f.stem.split("-", 1)
         cfg = json.loads(f.read_text())
-        if cfg is None:
-            rest("DELETE", f"/api/config/{kind}/config/{ident}")
-            print(f"  deleted new {kind}/{ident}")
-        else:
-            rest("POST", f"/api/config/{kind}/config/{ident}", cfg)
-            print(f"  restored {kind}/{ident}")
+        write_and_verify(kind, ident, cfg)
+        print(f"  {'deleted new' if cfg is None else 'restored'} {kind}/{ident} (verified)")
 
 
 def main(argv: list[str]) -> None:
