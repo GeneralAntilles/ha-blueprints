@@ -24,6 +24,14 @@ views:
       - type: entity
         entity: input_select.house_mode
         name: House Mode
+      # Sleep mode: the common areas wait for the guest room while this is
+      # on. Tap toggles; turning it off also clears the guest room's sleep.
+      - type: entity
+        entity: input_boolean.guest_staying
+        name: Guest Staying
+        show_state: true
+        tap_action:
+          action: toggle
       - type: entity
         entity: sensor.lights_on_2
         name: Lights On

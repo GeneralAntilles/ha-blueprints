@@ -27,20 +27,34 @@ CASES: list[tuple[tuple[bool, bool, bool, bool, bool], tuple[bool, str], str]] =
     ((False, False, False, False, False), (False, "none"), "nobody home"),
     ((False, True, True, True, False), (False, "Master Bedroom"), "guest asleep first"),
 ]
+# Not ready (a helper or person unavailable): both outputs none, whatever the rest says.
+NOT_READY: list[tuple[tuple[bool, bool, bool, bool, bool], str]] = [
+    ((False, False, True, True, False), "persons unavailable, guest asleep"),
+    ((True, True, False, False, False), "helper unavailable, master asleep"),
+]
 
 
 def main() -> int:
     failed = 0
     for inputs, (want_state, want_waiting), label in CASES:
         names = ["master_asleep", "residents_home", "guest_staying", "guest_asleep", "override"]
-        variables = dict(zip(names, inputs))
+        variables = dict(zip(names, inputs), ready=True)
         raw = rest("POST", "/api/template",
                    {"template": COMMON + PROBE, "variables": variables})
         got = raw if isinstance(raw, dict) else json.loads(raw)
         ok = got == {"state": want_state, "waiting": want_waiting}
         failed += not ok
         print(f"{'PASS' if ok else 'FAIL'}  {label}: {variables} -> {got}")
-    print(f"{len(CASES) - failed}/{len(CASES)} passed")
+    for inputs, label in NOT_READY:
+        variables = dict(zip(names, inputs), ready=False)
+        raw = rest("POST", "/api/template",
+                   {"template": COMMON + PROBE, "variables": variables})
+        got = raw if isinstance(raw, dict) else json.loads(raw)
+        ok = got == {"state": None, "waiting": None}
+        failed += not ok
+        print(f"{'PASS' if ok else 'FAIL'}  {label}: -> {got}")
+    total = len(CASES) + len(NOT_READY)
+    print(f"{total - failed}/{total} passed")
     return 1 if failed else 0
 
 

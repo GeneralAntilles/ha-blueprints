@@ -178,6 +178,9 @@ def cmd_template_helper(dry: bool) -> None:
     by_title = {e["title"]: e["entry_id"] for e in entries}
     for title, step, tail in TEMPLATE_HELPERS:
         state = common + tail
+        # Unavailable (not off) while any input is missing, so a state
+        # trigger from off to on can never fire across a blip
+        extra = {"additional_options": {"availability": common + "{{ ready }}"}}
         if dry:
             print(f"  would {'update' if title in by_title else 'create'} {title}")
             continue
@@ -185,14 +188,14 @@ def cmd_template_helper(dry: bool) -> None:
             flow = rest("POST", "/api/config/config_entries/options/flow",
                         {"handler": by_title[title], "show_advanced_options": False})
             res = rest("POST", f"/api/config/config_entries/options/flow/{flow['flow_id']}",
-                       {"state": state})
+                       {"state": state, **extra})
         else:
             flow = rest("POST", "/api/config/config_entries/flow",
                         {"handler": "template", "show_advanced_options": False})
             fid = flow["flow_id"]
             rest("POST", f"/api/config/config_entries/flow/{fid}", {"next_step_id": step})
             res = rest("POST", f"/api/config/config_entries/flow/{fid}",
-                       {"name": title, "state": state})
+                       {"name": title, "state": state, **extra})
         if res.get("type") != "create_entry":
             raise RuntimeError(f"{title}: {res}")
         print(f"  {'updated' if title in by_title else 'created'} {title}")

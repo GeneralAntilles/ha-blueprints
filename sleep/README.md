@@ -11,7 +11,7 @@ is. Design: [`docs/superpowers/specs/2026-11-03-sleep-mode-design.md`](../docs/s
 | `input_boolean.guest_bedroom_asleep` | Guest bedroom asleep. Set by Guest Bedroom Sleep, cleared by Guest Bedroom Wake Up or Guest Staying → off |
 | `input_boolean.guest_staying` | A guest is using the guest room. Set by Guest Bedroom Sleep or the dashboard tile; cleared by hand or the "Guest left" push button |
 | `input_boolean.house_sleep_override` | "Sleep house anyway": common areas sleep while a room is still awake. Cleared when the house wakes |
-| `binary_sensor.house_asleep` | On when ≥1 room is asleep and no room is occupied-and-awake (or override). Template helper built from `house_asleep.jinja` |
+| `binary_sensor.house_asleep` | On when ≥1 room is asleep and no room is occupied-and-awake (or override). Unavailable while any helper or person has no state (fail closed). Template helper built from `house_asleep.jinja` |
 | `sensor.house_asleep_waiting` | Occupied rooms still awake (`Master Bedroom, Guest Bedroom`) or `none`. Same file |
 
 The master room counts as occupied when Ryan or Callan is home, and the
@@ -24,9 +24,8 @@ a phone dropping off Wi-Fi overnight can't wake the house.
 |---|---|
 | `mode_master_bedroom_sleep_wake` | Room tier: white noise, bedroom lights off, bug zapper, downstairs Ecobee sleep / resume |
 | `mode_guest_bedroom_sleep_wake` | Room tier: white noise, guest lights off, guest ALPSTUGA; Guest Staying off clears the guest flag |
-| `mode_house_sleep_wake` | House tier on `house_asleep`: mode, all lights off, locks, media, AirGradient 0/49, office ALPSTUGA, kitchen display, upstairs Ecobee. Normal/sleep mode only |
-| `mode_house_sleep_reconcile` | Away/Party → normal while the house is asleep → back to sleep (mode only) |
-| `mode_house_sleep_waiting_prompt` | Master asleep but someone's still up → push with Sleep house anyway / Guest left |
+| `mode_house_sleep_wake` | House tier, converging on the *current* `house_asleep` state when it runs. Sleep (normal/sleep mode, or Party ending with everyone asleep): mode, all lights off, locks, media, AirGradient 0, office ALPSTUGA, kitchen display, upstairs Ecobee. Away ending while asleep: mode only. Wake (any mode): mode back to normal, screens, Ecobee resume, override cleared |
+| `mode_house_sleep_waiting_prompt` | Master asleep but someone's still up → push with Sleep house anyway / Guest left. Fixed action ids and tag, so buttons survive restarts |
 
 The scripts (`scripts.yaml`: `ryan_bedroom_sleep`, `ryan_bedroom_wake_up`,
 `guest_bedroom_sleep`, `guest_bedroom_wake_up`, `good_night`) only flip
@@ -54,6 +53,13 @@ Backups (`sleep/backup/`, gitignored) hold the live config from before each
 push. A backup of `null` means the item was new, so restore deletes it.
 
 ## Known gaps
+
+- **Guest Staying is the guest's check-in.** A guest who hasn't pressed
+  their sleep button and isn't flagged on the dashboard is invisible: Good
+  Night then turns off every light, as it always has. Flip Guest Staying
+  when a guest arrives. The same goes for the shared master bedroom: one
+  sleep flag covers both residents.
+- Any bedroom waking clears Sleep House Anyway.
 
 - No morning backstop: if nobody presses wake, the house stays in sleep.
   Returning from Away then puts the mode back to sleep, not normal.

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""House tier checks (2026-11-04). Renders the lights_off variable and the
-mode condition of mode_house_sleep_wake from sleep/automations.yaml via
-/api/template, with the override/waiting inputs passed as variables.
-Nothing in the house is read-modified. Usage, from the repo root:
+"""House tier checks (2026-11-04). Renders the branch conditions and the
+lights_off variable of mode_house_sleep_wake from sleep/automations.yaml via
+/api/template, with every input passed as a variable. Nothing in the house
+is changed. Usage, from the repo root:
     uv run --with pyyaml --with websockets sleep/test-house-tier.py"""
 from __future__ import annotations
 
@@ -19,15 +19,14 @@ from deploy import rest  # noqa: E402
 
 AUTO = next(a for a in yaml.safe_load((HERE / "automations.yaml").read_text())
             if a["id"] == "mode_house_sleep_wake")
-LIGHTS_OFF: str = AUTO["variables"]["lights_off"]
-MODE_OK: str = next(c["value_template"] for c in AUTO["conditions"]
-                    if c.get("alias") == "Only in normal or sleep mode")
+BRANCHES = {o["alias"]: o for o in AUTO["actions"][1]["choose"]}
+COND = {name: b["conditions"][0]["value_template"] for name, b in BRANCHES.items()}
+LIGHTS_OFF: str = BRANCHES["Sleep"]["sequence"][0]["variables"]["lights_off"]
 GUEST = {"light.hue_color_lamp_2", "light.hue_color_lamp_1_7", "light.hall_lamp"}
 
 
 def render(tpl: str, variables: dict[str, object]) -> object:
-    """Render like HA's native-type variable rendering: the output text is
-    parsed as a Python/JSON literal when it is one."""
+    """Parse the output as a literal, like HA's native-type rendering."""
     raw = rest("POST", "/api/template", {"template": tpl, "variables": variables})
     if not isinstance(raw, str):
         return raw
@@ -37,29 +36,58 @@ def render(tpl: str, variables: dict[str, object]) -> object:
         return raw.strip()
 
 
+def branch(asleep_now: str, trig: str, mode: str) -> str | None:
+    """First branch whose condition holds, as HA's choose would pick it."""
+    v = {"asleep_now": asleep_now, "trig": trig, "mode": mode}
+    for name in BRANCHES:
+        if render(COND[name], v) is True:
+            return name
+    return None
+
+
+# (asleep_now, trig, mode) -> branch
+MATRIX: list[tuple[tuple[str, str, str], str | None]] = [
+    (("on", "sleep", "normal"), "Sleep"),
+    (("on", "sleep", "away"), None),                 # Away owns the house
+    (("on", "sleep", "party"), None),
+    (("off", "sleep", "normal"), None),              # stale queued sleep run
+    (("unavailable", "sleep", "normal"), None),
+    (("on", "party_over", "normal"), "Sleep"),       # party ended, all in bed
+    (("on", "back", "normal"), "Back from Away with the house asleep - mode only"),
+    (("off", "back", "normal"), None),
+    (("off", "wake", "normal"), "Wake"),
+    (("off", "wake", "away"), "Wake"),               # wake is never dropped
+    (("on", "wake", "sleep"), None),                 # stale queued wake run
+    (("unavailable", "wake", "sleep"), None),
+    (("on", "manual", "sleep"), "Sleep"),            # automation.trigger converges
+    (("off", "manual", "sleep"), "Wake"),
+]
+
+
 def main() -> int:
     failures: list[str] = []
-    home = rest("POST", "/api/template", {"template": "{{ state_attr('light.home','entity_id') | list | tojson }}"})
-    home = home if isinstance(home, list) else json.loads(home)
+    for inputs, want in MATRIX:
+        got = branch(*inputs)
+        if got != want:
+            failures.append(f"{inputs}: {got!r}, want {want!r}")
 
+    home = rest("POST", "/api/template",
+                {"template": "{{ state_attr('light.home','entity_id') | list | tojson }}"})
+    home = home if isinstance(home, list) else json.loads(home)
     got = render(LIGHTS_OFF, {"override": False, "waiting": "none"})
     if got != ["light.home"]:
-        failures.append(f"override off: {got}")
+        failures.append(f"lights: override off: {got}")
     got = render(LIGHTS_OFF, {"override": True, "waiting": "Guest Bedroom"})
     if not isinstance(got, list) or GUEST & set(got) or len(got) != len(home) - 3:
-        failures.append(f"override + guest awake: {len(got) if isinstance(got, list) else got} of {len(home)}")
+        failures.append(f"lights: override + guest awake: {got if not isinstance(got, list) else len(got)}")
     got = render(LIGHTS_OFF, {"override": True, "waiting": "none"})
     if got != ["light.home"]:
-        failures.append(f"override, nobody waiting: {got}")
-
-    for mode, want in [("normal", True), ("sleep", True), ("away", False), ("party", False)]:
-        got = render(MODE_OK, {"mode": mode})
-        if got is not want:
-            failures.append(f"mode {mode}: {got}")
+        failures.append(f"lights: override, nobody waiting: {got}")
 
     for f in failures:
         print("FAIL", f)
-    print("PASS" if not failures else f"{len(failures)} failure(s)")
+    print(f"PASS ({len(MATRIX)} branch cases + 3 light cases)" if not failures
+          else f"{len(failures)} failure(s)")
     return 1 if failures else 0
 
 

@@ -4,7 +4,16 @@
     read live. To add a bedroom: two helpers and one entry in rooms.
     Rule: on when at least one room is asleep and no room is occupied and
     awake (or the override is on). An asleep room counts as occupied, so a
-    phone tracker dropping overnight cannot wake the house. -#}
+    phone tracker dropping overnight cannot wake the house.
+    Fail closed: if any helper is not on/off or any person has no state,
+    both outputs are none (unknown), so an unavailable input can never read
+    as "nobody is awake". -#}
+{%- set ready = ready if ready is defined else (
+      ['input_boolean.master_bedroom_asleep', 'input_boolean.guest_bedroom_asleep',
+       'input_boolean.guest_staying', 'input_boolean.house_sleep_override']
+      | map('states') | reject('in', ['on', 'off']) | list | count == 0
+      and ['person.ryan', 'person.callan']
+      | map('states') | select('in', ['unknown', 'unavailable']) | list | count == 0) -%}
 {%- set master_asleep = master_asleep if master_asleep is defined
       else is_state('input_boolean.master_bedroom_asleep', 'on') -%}
 {%- set residents_home = residents_home if residents_home is defined
@@ -23,5 +32,7 @@
 {%- set waiting = rooms | selectattr('occupied') | rejectattr('asleep')
       | map(attribute='name') | list -%}
 {%- set any_asleep = rooms | selectattr('asleep') | list | count > 0 -%}
-{%- set asleep = any_asleep and (waiting | count == 0 or override) -%}
-{%- set waiting_text = waiting | join(', ') if waiting | count > 0 else 'none' -%}
+{%- set asleep = (any_asleep and (waiting | count == 0 or override))
+      if ready else none -%}
+{%- set waiting_text = (waiting | join(', ') if waiting | count > 0 else 'none')
+      if ready else none -%}

@@ -230,6 +230,19 @@ forgotten-flag anti-goal.
   answers, the common areas stay on. That's the safe failure: it never
   shuts down on top of a guest.
 
+## Changes after the Codex review (2026-11-04)
+
+- `house_asleep` fails closed: unavailable (not off) while any helper or
+  person has no state, so a blip can't read as "nobody awake".
+- The house automation decides from the current state when the run
+  executes. The reconcile automation was folded into it: Party ending with
+  everyone asleep finishes the sleep tier; Away ending sets the mode only.
+  Wake runs in any mode.
+- Any bedroom waking clears the override.
+- Repeat Sleep/Wake presses re-apply that room's effects.
+- Operating rule, not a fix: an unflagged guest is invisible (same as
+  today's Good Night). Guest Staying is the check-in.
+
 ## Morning backstop
 
 **None, for now (decided).** Sleep ends only when a wake script runs (or
