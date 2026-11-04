@@ -81,12 +81,18 @@
                   continue_on_error: true
                   target:
                     entity_id: switch.bug_zapper
-                - alias: Downstairs Ecobee back to its schedule
-                  action: ecobee.resume_program
-                  continue_on_error: true
-                  data:
-                    entity_id: climate.downstairs_thermostat_ecobee
-                    resume_all: true
+                - if:
+                    - condition: state
+                      entity_id: climate.downstairs_thermostat_ecobee
+                      attribute: preset_mode
+                      state: sleep
+                  then:
+                    - alias: Downstairs Ecobee back to its schedule (only if still on our Sleep hold, so an Ecobee Away/manual preset is kept)
+                      action: ecobee.resume_program
+                      continue_on_error: true
+                      data:
+                        entity_id: climate.downstairs_thermostat_ecobee
+                        resume_all: true
                 - alias: First bedroom up clears Sleep House Anyway
                   action: input_boolean.turn_off
                   target:
@@ -252,6 +258,7 @@
             - parallel:
                 - alias: House mode to sleep
                   action: input_select.select_option
+                  continue_on_error: true
                   target:
                     entity_id: input_select.house_mode
                   data:
@@ -366,6 +373,7 @@
                   then:
                     - alias: House mode to normal
                       action: input_select.select_option
+                      continue_on_error: true
                       target:
                         entity_id: input_select.house_mode
                       data:
@@ -387,12 +395,18 @@
                   continue_on_error: true
                   target:
                     entity_id: light.kitchen_info_display_display_backlight
-                - alias: Upstairs Ecobee back to its schedule
-                  action: ecobee.resume_program
-                  continue_on_error: true
-                  data:
-                    entity_id: climate.upstairs_thermostat_ecobee
-                    resume_all: true
+                - if:
+                    - condition: state
+                      entity_id: climate.upstairs_thermostat_ecobee
+                      attribute: preset_mode
+                      state: sleep
+                  then:
+                    - alias: Upstairs Ecobee back to its schedule (only if still on our Sleep hold, so an Ecobee Away/manual preset is kept)
+                      action: ecobee.resume_program
+                      continue_on_error: true
+                      data:
+                        entity_id: climate.upstairs_thermostat_ecobee
+                        resume_all: true
             - alias: Sleep tier no longer in effect (after the effects)
               action: input_boolean.turn_off
               target:
