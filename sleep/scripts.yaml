@@ -39,8 +39,16 @@ ryan_bedroom_wake_up:
   description: >-
     Master bedroom wake: clears input_boolean.master_bedroom_asleep (white
     noise, bug zapper, Ecobee and LEDs follow it) and turns the bedroom
-    lights on at the time-of-day level.
+    lights on at the time-of-day level. Ignored within 5 s of bedtime: the
+    Minimote sometimes sends a stray button-2 press right after a hold
+    (09-27, 10-12, twice on 11-04), which used to undo bedtime at once.
   sequence:
+    - alias: Ignore a stray press right after a bedtime hold
+      condition: template
+      value_template: >-
+        {{ not (is_state('input_boolean.master_bedroom_asleep', 'on')
+                and (now() - states.input_boolean.master_bedroom_asleep.last_changed)
+                    .total_seconds() < 5) }}
     - parallel:
         - if:
             - condition: state

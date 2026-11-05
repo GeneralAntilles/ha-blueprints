@@ -549,3 +549,100 @@
                 data:
                   tag: "{{ tag }}"
   mode: queued
+
+- id: security_lock_failed_alert
+  alias: 'Security: Lock Failed - Master Fan Alert'
+  description: >-
+    Any lock command from HA (bedtime, alarm arming, a tap in the app)
+    passes through 'locking'. 10 s later the door must report locked;
+    if it doesn't (11-04: the deadbolt hit the jamb, the lock reported
+    locked, then unlocked 3 s later, and stayed unlocked all night), or
+    the lock reports jammed: the master fan switch (Inovelli VZM35-SN,
+    ZHA) blinks red and both phones get a push. Both clear when that door
+    reports locked; a double-tap on the switch's config button also
+    clears the LED. Hand-locking never passes through 'locking', so it
+    never alerts. Known gap: with two doors failing at once, the first to
+    lock clears the LED for both (the push for the other stays).
+  triggers:
+    - trigger: state
+      entity_id:
+        - lock.living_room_front_door_lock
+        - lock.kitchen_back_door_lock
+      to: locking
+      id: attempt
+    - trigger: state
+      entity_id:
+        - lock.living_room_front_door_lock
+        - lock.kitchen_back_door_lock
+      to: jammed
+      id: jammed
+  conditions: []
+  actions:
+    - variables:
+        door: "{{ trigger.entity_id }}"
+        door_name: "{{ state_attr(trigger.entity_id, 'friendly_name') }}"
+        tag: "lock_failed_{{ trigger.entity_id.split('.')[1] }}"
+        led: &led
+          ieee: 0c:2a:6f:ff:fe:f9:21:22
+          endpoint_id: 1
+          cluster_id: 64561
+          cluster_type: in
+          command: 1
+          command_type: server
+          manufacturer: 4655
+    - if:
+        - condition: trigger
+          id: attempt
+      then:
+        - delay: 10
+    - condition: template
+      alias: Door still not locked
+      value_template: "{{ not is_state(door, 'locked') }}"
+    - parallel:
+        - alias: Master fan LED - slow red blink until cleared
+          action: zha.issue_zigbee_cluster_command
+          continue_on_error: true
+          data:
+            <<: *led
+            params:
+              led_effect: 3
+              led_color: 0
+              led_level: 60
+              led_duration: 255
+        - action: notify.mobile_app_iphone_13_pro
+          continue_on_error: true
+          data: &push
+            title: "{{ door_name }} didn't lock"
+            message: >-
+              It reports {{ states(door) }}. Check the door is shut and the
+              bolt isn't hitting the jamb.
+            data:
+              tag: "{{ tag }}"
+        - action: notify.mobile_app_callans_iphone
+          continue_on_error: true
+          data: *push
+    - wait_template: "{{ is_state(door, 'locked') }}"
+      timeout: '12:00:00'
+      continue_on_timeout: false
+    - parallel:
+        - alias: Master fan LED back to normal
+          action: zha.issue_zigbee_cluster_command
+          continue_on_error: true
+          data:
+            <<: *led
+            params:
+              led_effect: 255
+              led_color: 0
+              led_level: 0
+              led_duration: 0
+        - action: notify.mobile_app_iphone_13_pro
+          continue_on_error: true
+          data: &clear
+            message: clear_notification
+            data:
+              tag: "{{ tag }}"
+        - action: notify.mobile_app_callans_iphone
+          continue_on_error: true
+          data: *clear
+  mode: parallel
+  max: 4
