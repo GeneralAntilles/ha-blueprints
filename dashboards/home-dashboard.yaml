@@ -328,7 +328,7 @@ views:
             # Own script, not room_light_toggle: the dimmer automations can't
             # sync on their own room scene, so on has to light the overheads
             # itself. Off still covers every light in the Studio area.
-            entity: light.hall
+            entity: light.studio
             name: Studio
             tap_action: &studio_toggle
               action: perform-action

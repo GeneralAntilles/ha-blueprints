@@ -22,7 +22,7 @@ AUTO = next(a for a in yaml.safe_load((HERE / "automations.yaml").read_text())
 BRANCHES = {o["alias"]: o for o in AUTO["actions"][1]["choose"]}
 COND = {name: b["conditions"][0]["value_template"] for name, b in BRANCHES.items()}
 LIGHTS_OFF: str = BRANCHES["Sleep"]["sequence"][0]["variables"]["lights_off"]
-GUEST = {"light.hue_color_lamp_2", "light.hue_color_lamp_1_7", "light.hall_lamp"}
+GUEST = {"light.guest_floor_wall", "light.guest_floor_window", "light.guest_lamp"}
 
 
 def render(tpl: str, variables: dict[str, object]) -> object:

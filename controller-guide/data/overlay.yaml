@@ -128,19 +128,19 @@ labels:
   fan.turn_off:fan.office_fan:
     short: Fan off
     long: Ceiling fan off
-  media_player.media_play_pause:media_player.ryan_tv:
+  media_player.media_play_pause:media_player.office_tv:
     short: Play/pause
     long: TV play or pause
-  repeat:media_player.volume_up:media_player.ryan_tv:
+  repeat:media_player.volume_up:media_player.office_tv:
     short: Volume up
     long: TV volume up (turn further for more)
-  repeat:media_player.volume_down:media_player.ryan_tv:
+  repeat:media_player.volume_down:media_player.office_tv:
     short: Volume down
     long: TV volume down (turn further for more)
-  media_player.toggle:media_player.ryan_tv:
+  media_player.toggle:media_player.office_tv:
     short: TV on/off
     long: TV on or off
-  ? "light.turn_off:light.office + switch.turn_off:switch.office_office_white_noise + media_player.turn_off:media_player.ryan_tv + fan.turn_off:fan.office_fan"
+  ? "light.turn_off:light.office + switch.turn_off:switch.office_office_white_noise + media_player.turn_off:media_player.office_tv + fan.turn_off:fan.office_fan"
   : short: Everything off
     long: Office lights, white noise, TV and ceiling fan all off
 

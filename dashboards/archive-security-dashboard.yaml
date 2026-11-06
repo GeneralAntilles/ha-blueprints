@@ -78,7 +78,7 @@ views:
             entity: camera.front_door
       - type: entities
         entities:
-          - entity: light.hall
+          - entity: light.studio
           - entity: binary_sensor.hall_motion_group
             name: Motion group
         title: Hall

@@ -313,7 +313,7 @@
                   target:
                     entity_id:
                       - media_player.living_room_tv_2
-                      - media_player.ryan_tv
+                      - media_player.office_tv
                 - alias: AirGradient display dark
                   action: number.set_value
                   continue_on_error: true
