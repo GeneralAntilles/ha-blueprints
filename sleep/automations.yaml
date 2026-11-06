@@ -558,7 +558,8 @@
     if it doesn't (11-04: the deadbolt hit the jamb, the lock reported
     locked, then unlocked 3 s later, and stayed unlocked all night), or
     the lock reports jammed: the master fan switch (Inovelli VZM35-SN,
-    ZHA) blinks red and both phones get a push. Both clear when that door
+    ZHA) blinks red, the guest bedroom fan switch too while Guest Staying
+    is on, and both phones get a push. Both clear when that door
     reports locked; a double-tap on the switch's config button also
     clears the LED. Hand-locking never passes through 'locking', so it
     never alerts. Known gap: with two doors failing at once, the first to
@@ -604,11 +605,23 @@
           continue_on_error: true
           data:
             <<: *led
-            params:
+            params: &blink
               led_effect: 3
               led_color: 0
               led_level: 60
               led_duration: 255
+        - if:
+            - condition: state
+              entity_id: input_boolean.guest_staying
+              state: 'on'
+          then:
+            - alias: Guest bedroom fan LED too, while a guest is staying
+              action: zha.issue_zigbee_cluster_command
+              continue_on_error: true
+              data:
+                <<: *led
+                ieee: 0c:2a:6f:ff:fe:f9:78:3d
+                params: *blink
         - action: notify.mobile_app_iphone_13_pro
           continue_on_error: true
           data: &push
@@ -630,11 +643,18 @@
           continue_on_error: true
           data:
             <<: *led
-            params:
+            params: &stop
               led_effect: 255
               led_color: 0
               led_level: 0
               led_duration: 0
+        - alias: Guest bedroom fan LED back to normal (harmless if it wasn't lit)
+          action: zha.issue_zigbee_cluster_command
+          continue_on_error: true
+          data:
+            <<: *led
+            ieee: 0c:2a:6f:ff:fe:f9:78:3d
+            params: *stop
         - action: notify.mobile_app_iphone_13_pro
           continue_on_error: true
           data: &clear

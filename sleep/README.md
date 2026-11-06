@@ -26,7 +26,7 @@ a phone dropping off Wi-Fi overnight can't wake the house.
 | `mode_master_bedroom_sleep_wake` | Room tier: white noise, bedroom lights off, bug zapper, downstairs Ecobee sleep / resume |
 | `mode_guest_bedroom_sleep_wake` | Room tier: white noise, guest lights off, guest ALPSTUGA; Guest Staying off clears the guest flag |
 | `mode_house_sleep_wake` | House tier, converging on the *current* `house_asleep` state when it runs. Sleep (normal/sleep mode, or Party ending with everyone asleep): mode, all lights off, locks, media, AirGradient 0, office ALPSTUGA, kitchen display, upstairs Ecobee. Back from Away with the master still flagged asleep: arriving home counts as waking up. Wake (any mode): override cleared; if the tier was applied, mode back to normal, screens, Ecobee resume. A repeat bedtime press re-applies it |
-| `security_lock_failed_alert` | Any HA lock command (bedtime, alarm, app) that isn't locked 10 s later, or a jammed lock: master fan switch LED blinks red and both phones get a push, until that door locks (double-tap config on the switch also clears the LED) |
+| `security_lock_failed_alert` | Any HA lock command (bedtime, alarm, app) that isn't locked 10 s later, or a jammed lock: master fan switch LED blinks red (guest bedroom fan too while Guest Staying is on) and both phones get a push, until that door locks (double-tap config on the switch also clears the LED) |
 | `mode_house_sleep_waiting_prompt` | Master asleep but someone's still up → push with Sleep house anyway / Guest left. Fixed action ids and tag, so buttons survive restarts |
 
 The scripts (`scripts.yaml`: `ryan_bedroom_sleep`, `ryan_bedroom_wake_up`,
@@ -62,7 +62,7 @@ push. A backup of `null` means the item was new, so restore deletes it.
   when a guest arrives. The same goes for the shared master bedroom: one
   sleep flag covers both residents.
 - Any bedroom waking clears Sleep House Anyway.
-- Bedroom Wake Up is ignored within 5 s of bedtime: the Minimote sometimes sends a stray press right after a hold.
+- Bedroom Wake Up is ignored within 1 s of bedtime: the Minimote sometimes sends a stray press right after a hold.
 
 - No morning backstop: if nobody presses wake, the house stays in sleep
   until someone does, or until the residents leave and come back (arriving
