@@ -8,7 +8,7 @@ Run from the repo root:
 Commands:
     helpers [--dry-run]                 create missing input_booleans
     template-helper [--dry-run]         create/update House Asleep (+ Waiting)
-    push automations <id>...            back up live config, then push from sleep/automations.yaml
+    push automations <id>...            back up live config, then push from sleep/ or security/automations.yaml
     push scripts <object_id>...         same, from sleep/scripts.yaml
     patch-automation <id> <path>=<json> back up, set one key (dotted path) in a live automation
     render <file> [vars.json]           render a template file via /api/template
@@ -36,6 +36,9 @@ HELPERS: list[dict[str, str]] = [
     {"name": "Guest Staying", "icon": "mdi:account-multiple"},
     {"name": "House Sleep Override", "icon": "mdi:sleep"},
     {"name": "House Sleep Applied", "icon": "mdi:home-lock"},
+    # security/automations.yaml: a lock command that didn't hold
+    {"name": "Living Room Front Door Lock Failed", "icon": "mdi:lock-alert"},
+    {"name": "Kitchen Back Door Lock Failed", "icon": "mdi:lock-alert"},
 ]
 
 
@@ -204,7 +207,8 @@ def cmd_template_helper(dry: bool) -> None:
 
 def cmd_push(kind: str, idents: list[str]) -> None:
     if kind == "automations":
-        items = {a["id"]: a for a in yaml.safe_load((HERE / "automations.yaml").read_text())}
+        items = {a["id"]: a for f in (HERE / "automations.yaml", ROOT / "security" / "automations.yaml")
+                 if f.exists() for a in yaml.safe_load(f.read_text())}
         k = "automation"
     elif kind == "scripts":
         items = yaml.safe_load((HERE / "scripts.yaml").read_text())

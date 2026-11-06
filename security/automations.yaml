@@ -1,0 +1,413 @@
+# Security automations. Deploy with:
+#   uv run --with pyyaml --with websockets sleep/deploy.py push automations <id>
+# Door lock <-> Alarmo sensor:
+#   lock.living_room_front_door_lock <-> binary_sensor.front_door_unlocked
+#   lock.kitchen_back_door_lock      <-> binary_sensor.back_door_unlocked
+# Lock timing (logbook, 2026-09..11): a good lock reports locked 1-3 s after
+# the command; a bounce (deadbolt hitting the jamb) reports locked, then
+# unlocked 2-3 s later. So "locked" only counts once it has held for 4 s.
+
+- id: security_alarm_arm_from_home_away_mode
+  alias: 'Security: Alarm - Arm Away from Home Away Mode'
+  description: >-
+    Home Away on: lock any door that isn't locked, make sure it holds, then
+    arm away (exit delay applies), so Alarmo is never blocked by a door
+    that was merely unlocked. A door that won't lock is bypassed (arm with
+    force; Alarmo then ignores it until disarm, even if it locks later).
+    force bypasses every blocking Alarmo sensor; today those are only the
+    two door-unlocked sensors. Revisit before adding any other sensor to
+    Alarmo. Lock Doors When Armed Away reports exactly what was bypassed.
+    Checks the panel reached arming/armed away. One push, only when
+    something is wrong: armed without a door, or not armed. Alarmo's own
+    Arm Failed push stays on for arming from other apps. Home Away off:
+    disarm. mode restart: Home Away off mid-run cancels the pending arm.
+  triggers:
+    - trigger: state
+      entity_id: input_boolean.home_away
+      to: 'on'
+      id: away
+    - trigger: state
+      entity_id: input_boolean.home_away
+      to: 'off'
+      id: home
+  actions:
+    - variables:
+        all_doors:
+          - lock.living_room_front_door_lock
+          - lock.kitchen_back_door_lock
+        panel: alarm_control_panel.home
+    - choose:
+        - conditions:
+            - condition: trigger
+              id: away
+            - condition: template
+              value_template: "{{ not is_state(panel, 'armed_away') }}"
+          sequence:
+            - if:
+                - condition: template
+                  value_template: "{{ not is_state(panel, 'disarmed') }}"
+              then:
+                - alias: Panel busy or broken - say so instead of exiting silently
+                  action: notify.mobile_app_iphone_13_pro
+                  continue_on_error: true
+                  data: &not_started
+                    title: Alarm NOT armed away
+                    message: >-
+                      Home Away is on but the alarm panel is
+                      {{ states(panel) }}, so it wasn't armed.
+                    data:
+                      tag: away_arm
+                - action: notify.mobile_app_callans_iphone
+                  continue_on_error: true
+                  data: *not_started
+                - stop: Panel not disarmed
+            - variables:
+                doors_to_command: >-
+                  {{ all_doors
+                     | reject('is_state', ['locked', 'locking', 'unavailable'])
+                     | list }}
+            - if:
+                - condition: template
+                  value_template: "{{ doors_to_command | count > 0 }}"
+              then:
+                - action: lock.lock
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ doors_to_command }}"
+            - if:
+                - condition: template
+                  value_template: >-
+                    {{ all_doors | reject('is_state', 'locked') | list
+                       | count > 0 }}
+              then:
+                - alias: Wait for locked (good locks take 1-3 s)
+                  wait_template: >-
+                    {{ all_doors | reject('is_state', 'locked') | list
+                       | count == 0 }}
+                  timeout: 5
+                - if:
+                    - condition: template
+                      value_template: "{{ wait.completed }}"
+                  then:
+                    - alias: Must hold locked 4 s (a bounce unlocks 2-3 s later)
+                      wait_template: >-
+                        {{ all_doors | reject('is_state', 'locked') | list
+                           | count > 0 }}
+                      timeout: 4
+            - variables:
+                failed: "{{ all_doors | reject('is_state', 'locked') | list }}"
+                failed_names: >-
+                  {{ failed | map('state_attr', 'friendly_name') | join(' and ') }}
+            - action: alarmo.arm
+              continue_on_error: true
+              target:
+                entity_id: alarm_control_panel.home
+              data:
+                mode: away
+                force: "{{ failed | count > 0 }}"
+            - wait_template: "{{ is_state(panel, ['arming', 'armed_away']) }}"
+              timeout: 5
+            - variables:
+                armed: "{{ wait.completed }}"
+            - if:
+                - condition: template
+                  value_template: "{{ not armed or failed | count > 0 }}"
+              then:
+                - action: notify.mobile_app_iphone_13_pro
+                  continue_on_error: true
+                  data: &report
+                    title: >-
+                      {%- if not armed %}Alarm NOT armed away
+                      {%- else %}Alarm {{ 'arming' if is_state(panel, 'arming')
+                         else 'armed' }} without {{ failed_names }}{% endif %}
+                    message: >-
+                      {%- if failed | count > 0 %}{{ failed_names }} didn't
+                      lock ({{ failed | map('states') | join(' / ') }}).
+                      {%- endif %}
+                      {%- if armed and failed | count > 0 %} The alarm ignores
+                      {{ 'it' if failed | count == 1 else 'them' }} until it's
+                      disarmed, even if locked later.
+                      {%- elif not armed %} The panel is {{ states(panel) }}.
+                      {%- endif %}
+                    data:
+                      tag: away_arm
+                - action: notify.mobile_app_callans_iphone
+                  continue_on_error: true
+                  data: *report
+        - conditions:
+            - condition: trigger
+              id: home
+            - condition: template
+              value_template: "{{ not is_state(panel, 'disarmed') }}"
+          sequence:
+            - action: alarmo.disarm
+              target:
+                entity_id: alarm_control_panel.home
+  mode: restart
+
+- id: security_lock_failed_alert
+  alias: 'Security: Lock Failed - Detect and Notify'
+  description: >-
+    Any lock command from HA (bedtime, alarm arming, a tap in the app)
+    passes through 'locking'. If the door doesn't lock within 5 s,
+    doesn't stay locked for 4 s, or reports jammed, its Lock Failed flag
+    turns on, and both phones get a push (when leaving, the arm
+    automation also reports what the alarm did). The flag clears once
+    that door has been locked for 4 s, by hand or by HA, and so does the
+    push. The LEDs follow the flags in security_lock_failed_leds.
+    Hand-locking never passes through 'locking', so it never alerts.
+  triggers:
+    - trigger: state
+      entity_id: &locks
+        - lock.living_room_front_door_lock
+        - lock.kitchen_back_door_lock
+      to: locking
+      id: attempt
+    - trigger: state
+      entity_id: *locks
+      to: jammed
+      id: jammed
+    - trigger: state
+      entity_id: *locks
+      to: locked
+      for: 4
+      id: recovered
+    - trigger: state
+      entity_id: &flags
+        - input_boolean.living_room_front_door_lock_failed
+        - input_boolean.kitchen_back_door_lock_failed
+      from: 'off'
+      to: 'on'
+      id: failed
+    - trigger: state
+      entity_id: *flags
+      from: 'on'
+      to: 'off'
+      id: cleared
+  conditions: []
+  actions:
+    - variables:
+        obj: "{{ trigger.entity_id.split('.')[1] }}"
+        door: >-
+          {{ trigger.entity_id if trigger.entity_id.startswith('lock.')
+             else 'lock.' ~ obj[:-7] }}
+        flag: "input_boolean.{{ door.split('.')[1] }}_failed"
+        tag: "lock_failed_{{ door.split('.')[1] }}"
+    - choose:
+        - conditions:
+            - condition: trigger
+              id: [attempt, jammed]
+          sequence:
+            - if:
+                - condition: trigger
+                  id: attempt
+              then:
+                - alias: Wait for locked (good locks take 1-3 s)
+                  wait_template: "{{ is_state(door, 'locked') }}"
+                  timeout: 5
+                - if:
+                    - condition: template
+                      value_template: "{{ wait.completed }}"
+                  then:
+                    - alias: Must hold locked 4 s (a bounce unlocks 2-3 s later)
+                      wait_template: "{{ not is_state(door, 'locked') }}"
+                      timeout: 4
+            - condition: template
+              alias: Door still not locked
+              value_template: "{{ not is_state(door, 'locked') }}"
+            - action: input_boolean.turn_on
+              target:
+                entity_id: "{{ flag }}"
+        - conditions:
+            - condition: trigger
+              id: recovered
+            - condition: template
+              value_template: "{{ is_state(flag, 'on') }}"
+          sequence:
+            - action: input_boolean.turn_off
+              target:
+                entity_id: "{{ flag }}"
+        - conditions:
+            - condition: trigger
+              id: failed
+          sequence:
+            - parallel:
+                - action: notify.mobile_app_iphone_13_pro
+                  continue_on_error: true
+                  data: &push
+                    title: "{{ state_attr(door, 'friendly_name') }} didn't lock"
+                    message: >-
+                      It reports {{ states(door) }}. Check the door is shut
+                      and the bolt isn't hitting the jamb.
+                    data:
+                      tag: "{{ tag }}"
+                - action: notify.mobile_app_callans_iphone
+                  continue_on_error: true
+                  data: *push
+        - conditions:
+            - condition: trigger
+              id: cleared
+          sequence:
+            - parallel:
+                - action: notify.mobile_app_iphone_13_pro
+                  continue_on_error: true
+                  data: &clear
+                    message: clear_notification
+                    data:
+                      tag: "{{ tag }}"
+                - action: notify.mobile_app_callans_iphone
+                  continue_on_error: true
+                  data: *clear
+  mode: parallel
+  max: 10
+
+
+- id: security_lock_failed_leds
+  alias: 'Security: Lock Failed - Fan Switch LEDs'
+  description: >-
+    Projects the Lock Failed flags onto the Inovelli VZM35-SN fan switch
+    LEDs (ZHA, Inovelli cluster 64561, LED effect command). Any flag on:
+    master fan slow red blink, guest bedroom fan too while Guest Staying
+    is on. Otherwise both back to normal. Queued, and each run reads the
+    current flags, so the last command always matches the current state.
+    A double-tap on a switch's config button clears its LED by hand.
+  triggers:
+    - trigger: state
+      entity_id:
+        - input_boolean.living_room_front_door_lock_failed
+        - input_boolean.kitchen_back_door_lock_failed
+        - input_boolean.guest_staying
+      to: ['on', 'off']
+    - trigger: homeassistant
+      event: start
+  conditions: []
+  actions:
+    - variables:
+        any_failed: >-
+          {{ is_state('input_boolean.living_room_front_door_lock_failed', 'on')
+             or is_state('input_boolean.kitchen_back_door_lock_failed', 'on') }}
+        cmd: &led
+          endpoint_id: 1
+          cluster_id: 64561
+          cluster_type: in
+          command: 1
+          command_type: server
+          manufacturer: 4655
+        blink: {led_effect: 3, led_color: 0, led_level: 60, led_duration: 255}
+        stop: {led_effect: 255, led_color: 0, led_level: 0, led_duration: 0}
+    - parallel:
+        - alias: Master fan
+          action: zha.issue_zigbee_cluster_command
+          continue_on_error: true
+          data:
+            <<: *led
+            ieee: 0c:2a:6f:ff:fe:f9:21:22
+            params: "{{ blink if any_failed else stop }}"
+        - alias: Guest bedroom fan (only while a guest is staying)
+          action: zha.issue_zigbee_cluster_command
+          continue_on_error: true
+          data:
+            <<: *led
+            ieee: 0c:2a:6f:ff:fe:f9:78:3d
+            params: >-
+              {{ blink if any_failed and is_state('input_boolean.guest_staying', 'on')
+                 else stop }}
+  mode: queued
+
+- id: security_alarm_lock_doors_when_armed
+  alias: 'Security: Alarm - Lock Doors When Armed Away'
+  description: 'Locks both doors once armed away. If arming failed only because a door was
+    left unlocked, locks it and re-arms without exit delay. Only sends lock to doors not already
+    locked (each redundant lock makes Apple Home post a ''locked by another connected service''
+    notification). Skips a door Alarmo bypassed (armed with force by the Home Away arm automation):
+    Alarmo ignores a bypassed sensor until disarm, so locking it now would clear the lock-failed
+    alert while the alarm still ignores the door. At armed away, pushes the exact list of
+    bypassed sensors, if any.'
+  triggers:
+  - trigger: state
+    entity_id: alarm_control_panel.home
+    to: armed_away
+    id: armed
+  - trigger: event
+    event_type: alarmo_failed_to_arm
+    id: failed
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: armed
+      sequence:
+      - variables:
+          doors_to_lock: '{% set bypassed = state_attr(''alarm_control_panel.home'', ''bypassed_sensors'')
+            or [] %}{% set sensor_of = {''lock.living_room_front_door_lock'': ''binary_sensor.front_door_unlocked'',
+            ''lock.kitchen_back_door_lock'': ''binary_sensor.back_door_unlocked''} %}{{ sensor_of.keys()
+            | reject(''is_state'', [''locked'', ''locking'', ''unavailable'']) | reject(''in'',
+            sensor_of.items() | selectattr(''1'', ''in'', bypassed) | map(attribute=''0'')
+            | list) | list }}'
+      - if:
+        - condition: template
+          value_template: '{{ doors_to_lock | count > 0 }}'
+        then:
+        - action: lock.lock
+          target:
+            entity_id: '{{ doors_to_lock }}'
+        alias: Lock only unlocked doors
+      - if:
+        - condition: template
+          value_template: '{{ (state_attr(''alarm_control_panel.home'', ''bypassed_sensors'')
+            or []) | count > 0 }}'
+        then:
+        - variables:
+            ignored: '{{ (state_attr(''alarm_control_panel.home'', ''bypassed_sensors'') or
+              []) | map(''state_attr'', ''friendly_name'') | join('' and '') }}'
+        - parallel:
+          - action: notify.mobile_app_iphone_13_pro
+            continue_on_error: true
+            data:
+              title: Alarm armed away, ignoring {{ ignored }}
+              message: Alarmo bypassed {{ ignored }} at arming (a door that didn't lock).
+                It stays ignored until the alarm is disarmed.
+              data:
+                tag: away_arm
+          - action: notify.mobile_app_callans_iphone
+            continue_on_error: true
+            data:
+              title: Alarm armed away, ignoring {{ ignored }}
+              message: Alarmo bypassed {{ ignored }} at arming (a door that didn't lock).
+                It stays ignored until the alarm is disarmed.
+              data:
+                tag: away_arm
+        alias: Report exactly what Alarmo is ignoring (the definitive check)
+    - conditions:
+      - condition: trigger
+        id: failed
+      - condition: template
+        value_template: '{{ trigger.event.data.reason == ''open_sensors'' and (trigger.event.data.sensors
+          | reject(''in'', [''binary_sensor.front_door_unlocked'',''binary_sensor.back_door_unlocked''])
+          | list | count == 0) }}'
+      sequence:
+      - variables:
+          doors_to_lock: '{{ [''lock.living_room_front_door_lock'', ''lock.kitchen_back_door_lock'']
+            | reject(''is_state'', [''locked'', ''locking'', ''unavailable'']) | list }}'
+      - if:
+        - condition: template
+          value_template: '{{ doors_to_lock | count > 0 }}'
+        then:
+        - action: lock.lock
+          target:
+            entity_id: '{{ doors_to_lock }}'
+        alias: Lock only unlocked doors
+      - wait_template: '{{ is_state(''binary_sensor.front_door_unlocked'',''off'') and is_state(''binary_sensor.back_door_unlocked'',''off'')
+          }}'
+        timeout:
+          seconds: 20
+        continue_on_timeout: true
+      - condition: template
+        value_template: '{{ wait.completed }}'
+      - action: alarmo.arm
+        target:
+          entity_id: alarm_control_panel.home
+        data:
+          mode: '{{ trigger.event.data.mode | replace(''armed_'','''') }}'
+          skip_delay: true
+  mode: single
