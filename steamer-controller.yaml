@@ -16,9 +16,11 @@ blueprint:
     min/max runtimes. Manually started fans are never turned off.
 
 
-    (2) Abandon cutoff: if the appliance is running and the room has had no
-    motion for N minutes (or it has run past a max runtime), the plug is
-    cut and the cut is remembered in the Plug Cut helper.
+    (2) Abandon cutoff: if the appliance draws power while the room has had
+    no motion for N minutes - a thermostat pulse of a left-on appliance, or
+    a continuous draw held that long with nobody around - or a session has
+    run past a max runtime, the plug is cut and the cut is remembered in
+    the Plug Cut helper.
 
 
     (3) Announcements: persistent notification, mobile notify actions and
@@ -39,8 +41,9 @@ blueprint:
     "Initial" value (state must restore across restarts): Running helper,
     Plug Cut helper, and (if a fan is configured) a Fan Tracking helper.
     Power thresholds need hysteresis: On Watts must be above Idle Watts.
-    Off Delay absorbs thermostat cycling so a cycling appliance still
-    counts as running.
+    Off Delay must be longer than the appliance's longest thermostat gap
+    (idle time between heating pulses while switched on), so one session
+    stays one session.
   domain: automation
   homeassistant:
     min_version: 2025.4.0
@@ -106,8 +109,11 @@ blueprint:
           name: Off Delay
           description: >-
             Seconds power must stay below Idle Watts before the appliance
-            counts as stopped (covers thermostat cycling)
-          default: 120
+            counts as stopped. Must exceed the longest thermostat gap of
+            the switched-on appliance (check its power history), or every
+            heating pulse starts a new session and the max runtime never
+            accumulates.
+          default: 600
           selector:
             number:
               min: 10
@@ -140,8 +146,8 @@ blueprint:
         no_motion_minutes:
           name: No-Motion Cutoff
           description: >-
-            Cut the plug when the appliance has been running with no
-            motion for this long (0 disables)
+            Cut the plug when the appliance draws power after the room has
+            had no motion for this long (0 disables)
           default: 10
           selector:
             number:
@@ -151,8 +157,8 @@ blueprint:
         steamer_max_runtime:
           name: Maximum Runtime
           description: >-
-            Cut the plug after the appliance has run this long, motion or
-            not (0 disables)
+            Cut the plug after a session (heating pulses included) has run
+            this long, motion or not (0 disables)
           default: 120
           selector:
             number:
@@ -380,6 +386,8 @@ max_exceeded: warning
 
 trigger_variables:
   tv_running_flag: !input running_flag
+  tv_power_sensor: !input power_sensor
+  tv_on_watts: !input on_watts
   tv_auto_reenable: !input auto_reenable
   tv_motion_sensors: !input motion_sensors
   tv_no_motion_minutes: !input no_motion_minutes
@@ -414,15 +422,19 @@ triggers:
       - unknown
     id: power_recovered
   # ------------------------------------------------------------------
-  # Cutoffs. Abandoned = running with every motion sensor reporting
-  # "off" (an unavailable sensor blocks the cutoff rather than causing
-  # it). for: 0 would fire immediately, so the triggers are gated by
-  # enabled: instead.
+  # Cutoffs. Abandoned = drawing power with every motion sensor
+  # reporting "off" (an unavailable sensor blocks the cutoff rather than
+  # causing it). This trigger catches a continuous draw held for the
+  # cutoff time; a thermostat pulse that starts after the room has
+  # already been empty that long is caught on its steamer_on edge. for: 0
+  # would fire immediately, so the triggers are gated by enabled: instead.
   # ------------------------------------------------------------------
   - trigger: template
     value_template: >-
       {% set ms = expand(tv_motion_sensors) | list %}
-      {{ is_state(tv_running_flag, 'on') and ms | length > 0
+      {{ is_number(states(tv_power_sensor))
+         and states(tv_power_sensor) | float > tv_on_watts | float
+         and ms | length > 0
          and ms | rejectattr('state', 'eq', 'off') | list | count == 0 }}
     for:
       minutes: !input no_motion_minutes
@@ -633,6 +645,11 @@ variables:
       {{ abs_ok and ref_ok }}
     {% endif %}
   settled_now: "{{ not running and humidity_settled_now }}"
+  # Drawing power after the room has been empty for the cutoff time - a
+  # switched-off appliance never draws again, a left-on one keeps pulsing
+  unattended_draw: >-
+    {{ no_motion_minutes | int > 0 and steamer_drawing and motion_all_off
+       and motion_idle_seconds >= no_motion_minutes | int * 60 }}
   notify_list: >-
     {% set raw = notify_actions if notify_actions is string else '' %}
     {{ raw.split(',') | map('trim') | reject('eq', '') | list }}
@@ -682,6 +699,9 @@ actions:
                     continue_on_error: true
                     target:
                       entity_id: "{{ plug_switch }}"
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: "{{ running_flag }}"
                   - variables:
                       announce_kind: still_on
                       announce_message: >-
@@ -702,12 +722,14 @@ actions:
               - action: input_boolean.turn_off
                 target:
                   entity_id: "{{ running_flag }}"
-          # (4) missed start: drawing power with the flag off (not mid-probe)
+          # (4) missed start: drawing power with the flag off (not mid-probe).
+          # An unattended draw is left to (5), which cuts it.
           - if:
               - condition: template
                 value_template: >-
                   {{ not running and steamer_drawing
-                     and not is_state(plug_cut_flag, 'on') }}
+                     and not is_state(plug_cut_flag, 'on')
+                     and not unattended_draw }}
             then:
               - action: input_boolean.turn_on
                 target:
@@ -727,14 +749,13 @@ actions:
           - if:
               - condition: template
                 value_template: >-
-                  {{ running and is_state(plug_switch, 'on')
-                     and ((no_motion_minutes | int > 0 and motion_all_off
-                           and motion_idle_seconds
-                               >= no_motion_minutes | int * 60
-                           and running_seconds
-                               >= no_motion_minutes | int * 60)
-                          or (steamer_max_runtime | int > 0
-                              and running_seconds
+                  {{ is_state(plug_switch, 'on')
+                     and not is_state(plug_cut_flag, 'on')
+                     and (unattended_draw
+                          or (is_state(running_flag, 'on')
+                              and steamer_max_runtime | int > 0
+                              and (as_timestamp(now())
+                                   - as_timestamp(states[running_flag].last_changed))
                                   >= steamer_max_runtime | int * 60)) }}
             then:
               - action: input_boolean.turn_on
@@ -744,6 +765,10 @@ actions:
                 continue_on_error: true
                 target:
                   entity_id: "{{ plug_switch }}"
+              # A cut ends the session (a later start gets a fresh clock)
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: "{{ running_flag }}"
               - variables:
                   announce_kind: >-
                     {{ 'max_runtime'
@@ -839,6 +864,69 @@ actions:
               entity_id: "{{ fan_auto_flag }}"
 
       # ==============================================================
+      # CUTOFFS: unattended draw / maximum runtime. Checked before the
+      # running branch so a pulse with nobody around is cut, not counted.
+      # Power seen while the plug is cut is a probe, never a cutoff.
+      # ==============================================================
+      - conditions:
+          - condition: trigger
+            id:
+              - abandoned
+              - max_runtime
+              - steamer_on
+              - power_recovered
+          # Live state, not the run-start snapshot: in queued mode the
+          # variables are rendered before the run waits its turn, so a
+          # pulse queued behind a re-enable would still see the old cut
+          - condition: template
+            value_template: >-
+              {% set ms = expand(motion_sensors) | list %}
+              {% set unattended_now =
+                 no_motion_minutes | int > 0
+                 and is_number(states(power_sensor))
+                 and states(power_sensor) | float > on_watts | float
+                 and ms | length > 0
+                 and ms | rejectattr('state', 'eq', 'off') | list | count == 0
+                 and (as_timestamp(now()) - (ms | map(attribute='last_changed')
+                      | map('as_timestamp') | max))
+                     >= no_motion_minutes | int * 60 %}
+              {{ is_state(plug_switch, 'on')
+                 and not is_state(plug_cut_flag, 'on')
+                 and ((trigger.id == 'max_runtime'
+                       and is_state(running_flag, 'on')
+                       and steamer_max_runtime | int > 0
+                       and (as_timestamp(now())
+                            - as_timestamp(states[running_flag].last_changed))
+                           >= steamer_max_runtime | int * 60)
+                      or (trigger.id != 'max_runtime' and unattended_now)) }}
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: "{{ plug_cut_flag }}"
+          - action: homeassistant.turn_off
+            continue_on_error: true
+            target:
+              entity_id: "{{ plug_switch }}"
+          # A cut ends the session (a later start gets a fresh clock)
+          - action: input_boolean.turn_off
+            target:
+              entity_id: "{{ running_flag }}"
+          - variables:
+              announce_kind: >-
+                {{ 'max_runtime' if trigger.id == 'max_runtime'
+                   else 'auto_off' }}
+              announce_message: >-
+                {% if trigger.id == 'max_runtime' %}
+                  The {{ appliance_name }} has been running for
+                  {{ steamer_max_runtime | int }} minutes, so its plug has
+                  been switched off. {{ cut_message }}
+                {% else %}
+                  The {{ appliance_name }} was left running with nobody
+                  around, so its plug has been switched off.
+                  {{ cut_message }}
+                {% endif %}
+
+      # ==============================================================
       # APPLIANCE RUNNING / STOPPED. The Running helper is the edge
       # detector: a thermostat-cycling appliance re-crosses On Watts many
       # times per session, but the fan is only started on the off->on
@@ -852,7 +940,9 @@ actions:
               - power_recovered
           - condition: template
             value_template: >-
-              {{ not plug_cut and not running
+              {{ is_state(plug_switch, 'on')
+                 and not is_state(plug_cut_flag, 'on')
+                 and not is_state(running_flag, 'on')
                  and is_number(states(power_sensor))
                  and states(power_sensor) | float > on_watts | float }}
         sequence:
@@ -879,39 +969,6 @@ actions:
           - action: input_boolean.turn_off
             target:
               entity_id: "{{ running_flag }}"
-
-      # ==============================================================
-      # CUTOFFS: no motion / maximum runtime
-      # ==============================================================
-      - conditions:
-          - condition: trigger
-            id:
-              - abandoned
-              - max_runtime
-          - condition: template
-            value_template: "{{ running and is_state(plug_switch, 'on') }}"
-        sequence:
-          - action: input_boolean.turn_on
-            target:
-              entity_id: "{{ plug_cut_flag }}"
-          - action: homeassistant.turn_off
-            continue_on_error: true
-            target:
-              entity_id: "{{ plug_switch }}"
-          - variables:
-              announce_kind: >-
-                {{ 'max_runtime' if trigger.id == 'max_runtime'
-                   else 'auto_off' }}
-              announce_message: >-
-                {% if trigger.id == 'max_runtime' %}
-                  The {{ appliance_name }} has been running for
-                  {{ steamer_max_runtime | int }} minutes, so its plug has
-                  been switched off. {{ cut_message }}
-                {% else %}
-                  The {{ appliance_name }} was left running with nobody
-                  around, so its plug has been switched off.
-                  {{ cut_message }}
-                {% endif %}
 
       # ==============================================================
       # RE-ENABLE PROBE (entry, then every 5 min while occupied). The
@@ -1052,14 +1109,20 @@ actions:
                 target:
                   entity_id: "{{ plug_cut_flag }}"
               # Its steamer_on edge may already have been swallowed by
-              # the cut, so start the session here if it is drawing
+              # the cut, so start the session here if it is drawing -
+              # unless nobody is around, where the queued steamer_on edge
+              # cuts it again instead
               - if:
                   - condition: template
                     value_template: >-
                       {{ not is_state(running_flag, 'on')
                          and is_number(states(power_sensor))
                          and states(power_sensor) | float
-                             > on_watts | float }}
+                             > on_watts | float
+                         and not (no_motion_minutes | int > 0
+                                  and motion_all_off
+                                  and motion_idle_seconds
+                                      >= no_motion_minutes | int * 60) }}
                 then:
                   - action: input_boolean.turn_on
                     target:
