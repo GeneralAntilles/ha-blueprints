@@ -410,7 +410,7 @@
         held: false
         data: {}
 
-# Fresh-air intake filter (12x12x1 on the 8" attic ventilator) button -> date.
+# Fresh-air intake filter (12x12x1 on the 6" exterior-wall ventilator) button -> date.
 - id: fresh_air_intake_filter_changed
   alias: 'HVAC Monitor: Fresh Air Intake Filter Changed'
   description: "Stamps the intake filter-change date. Source: ha-blueprints/hvac-monitor/."

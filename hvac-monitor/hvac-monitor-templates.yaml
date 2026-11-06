@@ -210,7 +210,7 @@
                          'call': 'sensor.ac_compressor_state',
                          'running': 'binary_sensor.hvac_compressor_running'}} }}
 
-# Fresh-air intake filter (12x12x1 MERV 12 on the 8" exterior-wall ventilator)
+# Fresh-air intake filter (12x12x1 MERV 12 on the 6" exterior-wall ventilator)
 # usage clock, in "equivalent days": one = a peak-summer day of blower (720
 # min) with the intake open at outdoor PM10 10 ug/m3. Each minute the blower
 # runs (either ecobee cooling/heating/fan) while input_boolean.fresh_air_intake_open

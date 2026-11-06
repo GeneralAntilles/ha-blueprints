@@ -18,7 +18,7 @@ Built 2026-09-27. Plan, measured facts and review history:
   `last_reported` is older than their tier, grouped by device.
 - **Digest** (`house_health_daily_digest`, 08:00): quiet sensors, yesterday's HVAC incidents, heavy
   short cycling (> 60 starts), filter age vs `input_number.hvac_filter_life_days`. and the 12x12x1
-  MERV 12 fresh-air intake filter (8" wall ventilator) once `sensor.fresh_air_intake_filter_life_used`
+  MERV 12 fresh-air intake filter (6" wall ventilator) once `sensor.fresh_air_intake_filter_life_used`
   hits 100 %: a usage clock (`sensor.fresh_air_intake_filter_load`, equivalent days of blower time
   with `input_boolean.fresh_air_intake_open` on, weighted by outdoor PM10) vs
   `input_number.fresh_air_intake_filter_load_target` (180), or 365 calendar days, whichever first.

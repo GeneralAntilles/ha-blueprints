@@ -9,7 +9,7 @@ Three views of how hard the house makes the AC work:
    temperature at which the AC would idle (a natural window-opening line).
 2. Daily fit: AC hours/day vs mean temperature gap and mean moisture gap
    (outdoor minus indoor humidity ratio, grains/lb), splitting runtime into
-   temperature, moisture (infiltration + the 8" intake) and everything else
+   temperature, moisture (infiltration + the 6" intake) and everything else
    (people, appliances, sun). Residuals show days the AC worked harder or
    easier than the weather explains - a drift upward at equal weather is an
    early sign of an AC or envelope problem.

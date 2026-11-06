@@ -9,7 +9,7 @@
 # dew point climbs past 62.
 #
 # Why dry weather only: every CFM exhausted is replaced by outside air
-# through the 8" intake - ~5 pints/hour of water at a 73 degF outdoor dew
+# through the 6" intake - ~5 pints/hour of water at a 73 degF outdoor dew
 # point - for maybe 15 % faster clearing (the microwave vent, Coway HEPA and
 # AC already give a ~20 min half-life; see kitchen-air-events.py).
 #
