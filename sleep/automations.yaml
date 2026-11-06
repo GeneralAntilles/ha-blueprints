@@ -1,0 +1,551 @@
+# Sleep mode automations (reference copies of the live UI automations;
+# pushed with `sleep/deploy.py push automations <id>`). Not a blueprint
+# folder: keep this file out of the repo root (sync.sh copies root *.yaml
+# into blueprints/automation/).
+---
+- id: mode_master_bedroom_sleep_wake
+  alias: 'Mode: Master Bedroom - Sleep/Wake'
+  description: >-
+    Room tier for the master bedroom, driven only by
+    input_boolean.master_bedroom_asleep (scripts and Good Night just flip
+    the flag). Sleep: white noise on, bedroom Hue + overhead off, bug
+    zapper off, downstairs Ecobee to its sleep preset. Wake: white noise
+    off, bug zapper on, downstairs Ecobee handed back to its schedule.
+    Lights-on at wake stays in script.ryan_bedroom_wake_up, so clearing
+    the flag any other way never turns lights on. Switch LEDs follow the
+    flag via the Master Bedroom Switch LED instance. Explicit from/to so
+    restarts never fire it. Effects follow the flag's current state, so a
+    repeat Sleep/Wake press (the scripts call automation.trigger when the
+    flag is already set) re-applies them if a device missed the first
+    command.
+  triggers:
+    - trigger: state
+      entity_id: input_boolean.master_bedroom_asleep
+      from: 'off'
+      to: 'on'
+      id: sleep
+    - trigger: state
+      entity_id: input_boolean.master_bedroom_asleep
+      from: 'on'
+      to: 'off'
+      id: wake
+  conditions: []
+  actions:
+    - choose:
+        - conditions:
+            - condition: state
+              entity_id: input_boolean.master_bedroom_asleep
+              state: 'on'
+          sequence:
+            - parallel:
+                - alias: White noise on
+                  action: switch.turn_on
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.master_bedroom_white_noise
+                - alias: Bedroom Hue lights off
+                  action: light.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: light.bedroom
+                - alias: Bedroom overhead (HS-WX300) off
+                  action: light.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: light.bedroom_dimmer
+                - alias: Bug zapper off
+                  action: switch.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.bug_zapper
+                - alias: Downstairs Ecobee to sleep
+                  action: climate.set_preset_mode
+                  continue_on_error: true
+                  target:
+                    entity_id: climate.downstairs_thermostat_ecobee
+                  data:
+                    preset_mode: sleep
+        - conditions:
+            - condition: state
+              entity_id: input_boolean.master_bedroom_asleep
+              state: 'off'
+          sequence:
+            - parallel:
+                - alias: White noise off
+                  action: switch.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.master_bedroom_white_noise
+                - alias: Bug zapper on
+                  action: switch.turn_on
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.bug_zapper
+                - if:
+                    - condition: state
+                      entity_id: climate.downstairs_thermostat_ecobee
+                      attribute: preset_mode
+                      state: sleep
+                  then:
+                    - alias: Downstairs Ecobee back to its schedule (only if still on our Sleep hold, so an Ecobee Away/manual preset is kept)
+                      action: ecobee.resume_program
+                      continue_on_error: true
+                      data:
+                        entity_id: climate.downstairs_thermostat_ecobee
+                        resume_all: true
+                - alias: First bedroom up clears Sleep House Anyway
+                  action: input_boolean.turn_off
+                  target:
+                    entity_id: input_boolean.house_sleep_override
+  mode: queued
+
+- id: mode_guest_bedroom_sleep_wake
+  alias: 'Mode: Guest Bedroom - Sleep/Wake'
+  description: >-
+    Room tier for the guest bedroom, driven only by
+    input_boolean.guest_bedroom_asleep. Sleep: white noise on, guest room
+    lights off, ALPSTUGA display off. Wake: white noise off, display on
+    (lights-on stays in script.guest_bedroom_wake_up). Guest Staying
+    turning off ("Guest left") clears the flag so a stale one cannot
+    carry over to the next guest; only on off, because the guest sleep
+    script turns both on together. Switch LEDs follow the flag via the
+    Guest Bedroom Switch LED instance.
+  triggers:
+    - trigger: state
+      entity_id: input_boolean.guest_bedroom_asleep
+      from: 'off'
+      to: 'on'
+      id: sleep
+    - trigger: state
+      entity_id: input_boolean.guest_bedroom_asleep
+      from: 'on'
+      to: 'off'
+      id: wake
+    - trigger: state
+      entity_id: input_boolean.guest_staying
+      from: 'on'
+      to: 'off'
+      id: left
+  conditions: []
+  actions:
+    - choose:
+        - conditions:
+            - condition: trigger
+              id: left
+            - condition: state
+              entity_id: input_boolean.guest_staying
+              state: 'off'
+          sequence:
+            - alias: Guest left - clear the guest room's sleep flag
+              action: input_boolean.turn_off
+              target:
+                entity_id: input_boolean.guest_bedroom_asleep
+        - conditions:
+            - condition: state
+              entity_id: input_boolean.guest_bedroom_asleep
+              state: 'on'
+          sequence:
+            - parallel:
+                - alias: White noise on
+                  action: switch.turn_on
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.guest_bedroom_white_noise
+                - alias: Guest room lights off
+                  action: light.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: light.guest_room
+                - alias: Guest room ALPSTUGA display off
+                  action: switch.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.guest_bedroom_air_quality_monitor_display
+        - conditions:
+            - condition: state
+              entity_id: input_boolean.guest_bedroom_asleep
+              state: 'off'
+          sequence:
+            - parallel:
+                - alias: White noise off
+                  action: switch.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.guest_bedroom_white_noise
+                - alias: Guest room ALPSTUGA display on
+                  action: switch.turn_on
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.guest_bedroom_air_quality_monitor_display
+                - alias: First bedroom up clears Sleep House Anyway
+                  action: input_boolean.turn_off
+                  target:
+                    entity_id: input_boolean.house_sleep_override
+  mode: queued
+
+- id: mode_house_sleep_wake
+  alias: 'Mode: House - Sleep/Wake'
+  description: >-
+    House tier, converging on binary_sensor.house_asleep (on when every
+    occupied bedroom is asleep; unavailable while any input is missing,
+    see sleep/house_asleep.jinja) and input_boolean.house_sleep_applied
+    (on while the sleep tier is in effect). Every decision uses the state
+    when the run executes. Sleep, when the house is asleep and the tier is
+    not yet applied (normal or sleep mode; also when Party ends with
+    everyone asleep, or bedtime happened while the sensor was
+    unavailable): mode to sleep, every light off (light.home in one Hue
+    command; with House Sleep Override on and the guest room still awake,
+    everything in light.home except the guest room's lights), common
+    non-Hue lights, doors locked, HomePods stopped, Apple TVs off,
+    AirGradient display 0, office ALPSTUGA and kitchen display off,
+    upstairs Ecobee to sleep. A manual run re-applies it. Back from Away
+    with the master bedroom still flagged asleep: arriving home counts as
+    waking up (the flag is cleared). Wake (house no longer asleep, any
+    mode, from off or unavailable): override cleared; if the tier was
+    applied, mode back to normal (if sleep), screens back (AirGradient
+    49), upstairs Ecobee back to its schedule. No lights are
+    turned on.
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.house_asleep
+      to: 'on'
+      id: sleep
+    - trigger: state
+      entity_id: binary_sensor.house_asleep
+      to: 'off'
+      id: wake
+    - trigger: state
+      entity_id: input_select.house_mode
+      from: party
+      to: normal
+      id: party_over
+    - trigger: state
+      entity_id: input_select.house_mode
+      from: away
+      to: normal
+      id: back
+  conditions: []
+  actions:
+    - variables:
+        trig: >-
+          {{ trigger.id if trigger is defined and trigger.id is defined
+             else 'manual' }}
+        mode: "{{ states('input_select.house_mode') }}"
+        asleep_now: "{{ states('binary_sensor.house_asleep') }}"
+        applied: "{{ is_state('input_boolean.house_sleep_applied', 'on') }}"
+    - choose:
+        - alias: Sleep
+          conditions:
+            - condition: template
+              value_template: >-
+                {{ asleep_now == 'on'
+                   and trig in ['sleep', 'party_over', 'manual']
+                   and mode in ['normal', 'sleep']
+                   and (not applied or trig in ['manual', 'party_over']) }}
+          sequence:
+            - variables:
+                override: >-
+                  {{ is_state('input_boolean.house_sleep_override', 'on') }}
+                waiting: "{{ states('sensor.house_asleep_waiting') }}"
+                lights_off: >-
+                  {% if override and 'Guest Bedroom' in waiting %}
+                    {{ state_attr('light.home', 'entity_id') | reject('in',
+                       state_attr('light.guest_room', 'entity_id') or [])
+                       | list }}
+                  {% else %}
+                    {{ ['light.home'] }}
+                  {% endif %}
+            - parallel:
+                - alias: House mode to sleep
+                  action: input_select.select_option
+                  continue_on_error: true
+                  target:
+                    entity_id: input_select.house_mode
+                  data:
+                    option: sleep
+                - alias: Hue lights off (all, or all but the guest room)
+                  action: light.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ lights_off }}"
+                - alias: Non-Hue common lights off (dimmers + Nanoleaf)
+                  action: script.common_light_off
+                  continue_on_error: true
+                - alias: Studio / stair dimmers off
+                  action: light.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id:
+                      - light.studio_dimmer
+                      - light.stair_dimmer
+                - alias: Studio bright lights off
+                  action: switch.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.studio_bright_lights
+                - alias: Lock doors that aren't already locked
+                  sequence:
+                    - variables:
+                        doors_to_lock: >-
+                          {{ ['lock.living_room_front_door_lock',
+                              'lock.kitchen_back_door_lock']
+                             | reject('is_state', ['locked', 'locking',
+                                                   'unavailable'])
+                             | list }}
+                    - if:
+                        - condition: template
+                          value_template: "{{ doors_to_lock | count > 0 }}"
+                      then:
+                        - action: lock.lock
+                          continue_on_error: true
+                          target:
+                            entity_id: "{{ doors_to_lock }}"
+                - alias: Stop HomePod playback
+                  action: media_player.media_stop
+                  continue_on_error: true
+                  target:
+                    entity_id:
+                      - media_player.living_room_3
+                      - media_player.living_room_2_2
+                - alias: Apple TVs to sleep (TV follows via HDMI-CEC)
+                  action: media_player.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id:
+                      - media_player.living_room_tv_2
+                      - media_player.ryan_tv
+                - alias: AirGradient display dark
+                  action: number.set_value
+                  continue_on_error: true
+                  target:
+                    entity_id: number.airgradient_living_room_display_brightness
+                  data:
+                    value: 0
+                - alias: Office ALPSTUGA display off
+                  action: switch.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.office_air_quality_monitor_display
+                - alias: Kitchen info display backlight off
+                  action: light.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: light.kitchen_info_display_display_backlight
+                - alias: Upstairs Ecobee to sleep
+                  action: climate.set_preset_mode
+                  continue_on_error: true
+                  target:
+                    entity_id: climate.upstairs_thermostat_ecobee
+                  data:
+                    preset_mode: sleep
+            - alias: Sleep tier in effect (after the effects, so an interrupted run retries)
+              action: input_boolean.turn_on
+              target:
+                entity_id: input_boolean.house_sleep_applied
+        - alias: Back from Away - arriving home counts as waking up
+          conditions:
+            - condition: template
+              value_template: >-
+                {{ trig == 'back' and mode == 'normal'
+                   and is_state('input_boolean.home_away', 'off')
+                   and is_state('input_boolean.master_bedroom_asleep', 'on') }}
+          sequence:
+            - action: input_boolean.turn_off
+              target:
+                entity_id: input_boolean.master_bedroom_asleep
+        - alias: Wake
+          conditions:
+            - condition: template
+              value_template: >-
+                {{ asleep_now == 'off' and trig != 'back' }}
+          sequence:
+            - alias: Clear Sleep House Anyway
+              action: input_boolean.turn_off
+              target:
+                entity_id: input_boolean.house_sleep_override
+            - condition: template
+              alias: Only undo a sleep tier that actually ran
+              value_template: "{{ applied }}"
+            - parallel:
+                - if:
+                    - condition: template
+                      value_template: "{{ mode == 'sleep' }}"
+                  then:
+                    - alias: House mode to normal
+                      action: input_select.select_option
+                      continue_on_error: true
+                      target:
+                        entity_id: input_select.house_mode
+                      data:
+                        option: normal
+                - alias: AirGradient display back to day brightness
+                  action: number.set_value
+                  continue_on_error: true
+                  target:
+                    entity_id: number.airgradient_living_room_display_brightness
+                  data:
+                    value: 49
+                - alias: Office ALPSTUGA display on
+                  action: switch.turn_on
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.office_air_quality_monitor_display
+                - alias: Kitchen info display backlight on
+                  action: light.turn_on
+                  continue_on_error: true
+                  target:
+                    entity_id: light.kitchen_info_display_display_backlight
+                - if:
+                    - condition: state
+                      entity_id: climate.upstairs_thermostat_ecobee
+                      attribute: preset_mode
+                      state: sleep
+                  then:
+                    - alias: Upstairs Ecobee back to its schedule (only if still on our Sleep hold, so an Ecobee Away/manual preset is kept)
+                      action: ecobee.resume_program
+                      continue_on_error: true
+                      data:
+                        entity_id: climate.upstairs_thermostat_ecobee
+                        resume_all: true
+            - alias: Sleep tier no longer in effect (after the effects)
+              action: input_boolean.turn_off
+              target:
+                entity_id: input_boolean.house_sleep_applied
+  mode: queued
+
+- id: mode_house_sleep_waiting_prompt
+  alias: 'Mode: House - Sleep Waiting Prompt'
+  description: >-
+    When the master bedroom goes to sleep but another occupied bedroom is
+    still awake, ask Ryan and Callan. Sleep house anyway = House Sleep
+    Override on (the common areas sleep; the guest room is left alone).
+    Guest left = Guest Staying off (which also clears the guest room's
+    sleep flag). The buttons use fixed action ids handled by this
+    automation's own triggers and a fixed tag, so they keep working across
+    restarts and reloads. The house falling asleep or the master bedroom
+    waking clears both phones. No default action: an unanswered prompt
+    leaves the common areas on.
+  triggers:
+    - trigger: state
+      entity_id: input_boolean.master_bedroom_asleep
+      from: 'off'
+      to: 'on'
+      id: ask
+    - trigger: event
+      event_type: mobile_app_notification_action
+      event_data:
+        action: SLEEP_HOUSE_ANYWAY
+      id: anyway
+    - trigger: event
+      event_type: mobile_app_notification_action
+      event_data:
+        action: GUEST_LEFT
+      id: left
+    - trigger: state
+      entity_id: binary_sensor.house_asleep
+      to: 'on'
+      id: clear
+    - trigger: state
+      entity_id: input_boolean.master_bedroom_asleep
+      from: 'on'
+      to: 'off'
+      id: clear
+  conditions: []
+  variables:
+    tag: house_sleep_waiting
+  actions:
+    - choose:
+        - conditions:
+            - condition: trigger
+              id: ask
+          sequence:
+            - delay: '00:00:05'
+            - condition: template
+              alias: Master still asleep, house still awake, someone waiting
+              value_template: >-
+                {{ is_state('input_boolean.master_bedroom_asleep', 'on')
+                   and is_state('binary_sensor.house_asleep', 'off')
+                   and states('sensor.house_asleep_waiting') not in
+                       ['none', 'unknown', 'unavailable', ''] }}
+            - variables:
+                message: >-
+                  Waiting on {{ states('sensor.house_asleep_waiting') }}.
+                actions_list: >-
+                  {% set a = [{'action': 'SLEEP_HOUSE_ANYWAY',
+                               'title': 'Sleep house anyway'}] %}
+                  {% if 'Guest Bedroom' in states('sensor.house_asleep_waiting') %}
+                    {% set a = a + [{'action': 'GUEST_LEFT',
+                                     'title': 'Guest left'}] %}
+                  {% endif %}
+                  {{ a }}
+            - alias: Ask both phones
+              parallel:
+                - action: notify.mobile_app_iphone_13_pro
+                  continue_on_error: true
+                  data:
+                    title: Common areas waiting
+                    message: "{{ message }}"
+                    data:
+                      tag: "{{ tag }}"
+                      actions: "{{ actions_list }}"
+                - action: notify.mobile_app_callans_iphone
+                  continue_on_error: true
+                  data:
+                    title: Common areas waiting
+                    message: "{{ message }}"
+                    data:
+                      tag: "{{ tag }}"
+                      actions: "{{ actions_list }}"
+        - conditions:
+            - condition: trigger
+              id: anyway
+          sequence:
+            - if:
+                - condition: template
+                  alias: Prompt still current (master asleep, house awake, someone waiting)
+                  value_template: >-
+                    {{ is_state('input_boolean.master_bedroom_asleep', 'on')
+                       and is_state('binary_sensor.house_asleep', 'off')
+                       and states('sensor.house_asleep_waiting') not in
+                           ['none', 'unknown', 'unavailable', ''] }}
+              then:
+                - action: input_boolean.turn_on
+                  target:
+                    entity_id: input_boolean.house_sleep_override
+        - conditions:
+            - condition: trigger
+              id: left
+          sequence:
+            - if:
+                - condition: template
+                  alias: Prompt still current and it is the guest room waiting
+                  value_template: >-
+                    {{ is_state('input_boolean.master_bedroom_asleep', 'on')
+                       and is_state('binary_sensor.house_asleep', 'off')
+                       and 'Guest Bedroom' in states('sensor.house_asleep_waiting') }}
+              then:
+                - action: input_boolean.turn_off
+                  target:
+                    entity_id: input_boolean.guest_staying
+    - if:
+        - condition: trigger
+          id:
+            - anyway
+            - left
+            - clear
+      then:
+        - alias: Clear the prompt on both phones
+          parallel:
+            - action: notify.mobile_app_iphone_13_pro
+              continue_on_error: true
+              data:
+                message: clear_notification
+                data:
+                  tag: "{{ tag }}"
+            - action: notify.mobile_app_callans_iphone
+              continue_on_error: true
+              data:
+                message: clear_notification
+                data:
+                  tag: "{{ tag }}"
+  mode: queued

@@ -24,6 +24,14 @@ views:
       - type: entity
         entity: input_select.house_mode
         name: House Mode
+      # Sleep mode: the common areas wait for the guest room while this is
+      # on. Tap toggles; turning it off also clears the guest room's sleep.
+      - type: entity
+        entity: input_boolean.guest_staying
+        name: Guest Staying
+        show_state: true
+        tap_action:
+          action: toggle
       - type: entity
         entity: sensor.lights_on_2
         name: Lights On
@@ -317,18 +325,14 @@ views:
             hold_action:
               action: more-info
           - type: tile
-            # Area-based target (2026-09-09): covers the Hue group AND the
-            # studio/stair Z-Wave dimmers, plus anything added to the Studio
-            # area later. Hue room groups can never contain Z-Wave devices,
-            # which is why light.hall alone missed the dimmers.
+            # Own script, not room_light_toggle: the dimmer automations can't
+            # sync on their own room scene, so on has to light the overheads
+            # itself. Off still covers every light in the Studio area.
             entity: light.hall
             name: Studio
             tap_action: &studio_toggle
               action: perform-action
-              perform_action: script.room_light_toggle
-              data:
-                area_target: studio
-                scene_entity: scene.hall_natural_light_8
+              perform_action: script.studio_light_toggle
             icon_tap_action: *studio_toggle
             hold_action:
               action: more-info

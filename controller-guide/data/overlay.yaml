@@ -49,10 +49,10 @@ labels:
   # ---- master bedroom ----
   script.ryan_bedroom_wake_up:
     short: Good morning
-    long: "Morning: bedroom lights on, white noise off, bug zapper on, house back to Normal mode"
+    long: "Morning: bedroom lights on, white noise off, bug zapper on; wakes the house (screens back, Normal mode)"
   script.ryan_bedroom_sleep:
     short: Bedtime
-    long: "Bedtime: white noise on, bedroom lights off, bug zapper off, house to Sleep mode"
+    long: "Bedtime: white noise on, bedroom lights off, bug zapper off; the house sleeps once every bedroom is asleep"
   light.turn_off:light.bedroom:
     short: Lamps off
     long: Bedroom Hue lights off
@@ -66,10 +66,10 @@ labels:
     long: Upstairs hall lights on or off (Natural Light)
   script.guest_bedroom_wake_up:
     short: Good morning
-    long: "Morning: white noise off, room lights on"
+    long: "Morning: white noise off, room lights on; wakes the house"
   script.guest_bedroom_sleep:
     short: Bedtime
-    long: "Bedtime: white noise on, room lights off"
+    long: "Bedtime: white noise on, room lights off; marks a guest staying"
   light.turn_off:light.guest_room:
     short: Lights off
     long: Guest room lights off
