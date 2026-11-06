@@ -72,6 +72,15 @@ blueprint:
     reaching for the Hue app means you want Hue.
 
 
+    Optional band follow fades cans that are already on to the new band
+    level when the time-of-day band changes, while the room's Hue Natural
+    Light (or a synced zone's) is still active and the cans have not been
+    dimmed by hand - so they step down through the evening with the Hue
+    lights instead of staying where they were turned on. Line the band
+    sensor up with the Natural Light timeslots for the two to move
+    together.
+
+
     Requires HA 2026.1+ for the scene.activated trigger used by zone sync.
 
 
@@ -462,6 +471,39 @@ blueprint:
               min: 0
               max: 255
               mode: box
+    follow:
+      name: Follow Natural Light (optional)
+      icon: mdi:theme-light-dark
+      collapsed: true
+      input:
+        follow_band:
+          name: Follow Band While On
+          description: >-
+            When the time-of-day band changes while the cans are on, fade
+            them to the new band level - the way the Hue Natural Light
+            scene steps down through the evening on its own. Only happens
+            while Natural Light is still running in the room (the Natural
+            Light scene or one of the zone sync scenes reports active on
+            the Hue bridge) and the cans still sit at the old band level,
+            so a hand-dimmed paddle, Full Bright or a different Hue scene
+            are left alone. Linked overheads follow through their own
+            instance, not this one.
+          default: false
+          selector:
+            boolean:
+        follow_transition:
+          name: Follow Fade Time
+          description: >-
+            Fade length for a band follow. Hue Natural Light fades 60 s
+            between its timeslots. Switches that ignore a dimming duration
+            simply jump.
+          default: 60
+          selector:
+            number:
+              min: 0
+              max: 127
+              unit_of_measurement: s
+              mode: box
     legacy:
       name: GE / Jasco Paddle (optional)
       icon: mdi:toggle-switch-variant
@@ -600,8 +642,8 @@ triggers:
     entity_id: !input dimmer_light
     enabled: !input legacy_paddle
     id: legacy_single
-  # Prestage only. An empty entity list is a trigger that never fires,
-  # which is how the time-of-day sensor stays optional
+  # Prestage and band follow. An empty entity list is a trigger that never
+  # fires, which is how the time-of-day sensor stays optional
   - trigger: state
     entity_id: !input time_of_day_entity
     id: band_change
@@ -647,6 +689,9 @@ variables:
   down_paddle_scene: !input down_paddle_scene
   relay_scene: !input relay_scene
   prestage_param: !input prestage_param
+  sync_scenes: !input sync_scenes
+  follow_band: !input follow_band
+  follow_transition: !input follow_transition
   legacy_paddle: !input legacy_paddle
   legacy_up_scene: !input legacy_up_scene
   legacy_down_scene: !input legacy_down_scene
@@ -747,6 +792,16 @@ variables:
     {% if want <= 0 %}{{ not is_on }}
     {% elif not is_on or b is none %}{{ false }}
     {% else %}{{ (b | int / 2.55 - want) | abs <= 2 }}{% endif %}
+  # Only a real band-to-band step can be followed: the start trigger and
+  # a flap through unknown/unavailable (template reload) have no old level
+  follow_step: >-
+    {{ trigger is defined
+       and (trigger.id | default('')) == 'band_change'
+       and trigger.from_state is defined and trigger.from_state is not none
+       and trigger.to_state is defined and trigger.to_state is not none
+       and trigger.from_state.state not in ['unknown', 'unavailable']
+       and trigger.to_state.state not in ['unknown', 'unavailable']
+       and trigger.from_state.state != trigger.to_state.state }}
 
 actions:
   # Gate on the trigger id, NOT on `trigger.event is defined`: the
@@ -835,27 +890,118 @@ actions:
 
   - choose:
       # ==============================================================
-      # PRESTAGE - push the new band level into the switch itself so
-      # its own single-tap already lands on the right brightness
+      # BAND CHANGE - prestage: push the new band level into the switch
+      # itself so its own single-tap already lands on the right
+      # brightness. Follow: cans that are on and still at the old band
+      # level fade to the new one while Natural Light runs
       # ==============================================================
       - conditions:
           - condition: trigger
             id: band_change
-          - condition: template
-            value_template: >-
-              {{ prestage_param | int > 0
-                 and (trigger.from_state is not defined
-                      or trigger.to_state is not defined
-                      or trigger.from_state.state
-                         != trigger.to_state.state) }}
         sequence:
-          - action: zwave_js.set_config_parameter
-            continue_on_error: true
-            target:
-              device_id: !input dimmer_device
-            data:
-              parameter: !input prestage_param
-              value: "{{ prestage_level | int }}"
+          - parallel:
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ prestage_param | int > 0
+                         and (trigger.from_state is not defined
+                              or trigger.to_state is not defined
+                              or trigger.from_state.state
+                                 != trigger.to_state.state) }}
+                then:
+                  - action: zwave_js.set_config_parameter
+                    continue_on_error: true
+                    target:
+                      device_id: !input dimmer_device
+                    data:
+                      parameter: !input prestage_param
+                      value: "{{ prestage_level | int }}"
+              # Everything here is read live, not from the run-start
+              # variables: a queued run can wait behind an Extra Button
+              # probe for many seconds, and a light turned off or dimmed
+              # in that gap must not be relit or overridden
+              - sequence:
+                  - variables:
+                      live_band: "{{ states(tod_entity) if tod_entity != '' else '' }}"
+                      # Target is the band now, not trigger.to_state: if another
+                      # step landed while this run was queued, going straight to
+                      # the current level leaves the next run at_band and idle
+                      # instead of stranding the cans at the original level
+                      live_pct: >-
+                        {% set m = brightness_map if brightness_map is mapping else {} %}
+                        {% set v = m.get(live_band) %}
+                        {% set p = default_brightness_pct if v is none else v %}
+                        {{ [[p | int(default_brightness_pct | int), 0] | max, 100]
+                           | min }}
+                      # Hue Natural Light reports is_active from the bridge, so
+                      # recalls from the Hue app or a Tap count, and it goes
+                      # false as soon as the room diverges (lights off, another
+                      # scene, Full Bright with Hue). A room NL recalled inside
+                      # an active zone NL deactivates the zone's, so any one of
+                      # this instance's NL scenes counts
+                      live_nl: >-
+                        {{ ([hue_scene] + (sync_scenes | list)) | reject('eq', '')
+                           | select('is_state_attr', 'is_active', true) | list
+                           | length > 0 }}
+                      # The cans still sit where the old band put them: nobody
+                      # held the paddle to dim, and no cans-only Full Bright
+                      # (full_bright_hue off leaves NL running). 2 pts of
+                      # quantisation slack (0-99 switch vs 0-255 HA), 3 near the
+                      # top where a 100 map entry lands on the switch's 99. Full
+                      # Bright only counts when it is clearly not the old level
+                      # follow_step first: the start trigger has no
+                      # from_state, and this block renders before the if
+                      live_at_old: >-
+                        {% if not follow_step %}{{ false }}{% else %}
+                        {% set m = brightness_map if brightness_map is mapping else {} %}
+                        {% set v = m.get(trigger.from_state.state) %}
+                        {% set p = default_brightness_pct if v is none else v %}
+                        {% set old = [[p | int(default_brightness_pct | int), 0]
+                                     | max, 100] | min %}
+                        {% set fb = full_bright_pct | int %}
+                        {% set b = state_attr(dimmer_light, 'brightness') %}
+                        {% if old <= 0 or not is_state(dimmer_light, 'on')
+                              or b is none %}{{ false }}
+                        {% else %}
+                          {% set cur = b | int / 2.55 %}
+                          {{ (cur - old) | abs <= (3 if old >= 99 else 2)
+                             and not ((fb - old) | abs > 3
+                                      and (cur - fb) | abs <= 2) }}
+                        {% endif %}
+                        {% endif %}
+                      live_at_new: >-
+                        {% set b = state_attr(dimmer_light, 'brightness') %}
+                        {% if live_pct | int <= 0 %}
+                          {{ not is_state(dimmer_light, 'on') }}
+                        {% else %}
+                          {{ is_state(dimmer_light, 'on') and b is not none
+                             and (b | int / 2.55 - live_pct | int) | abs <= 2 }}
+                        {% endif %}
+                  - if:
+                      - condition: template
+                        value_template: >-
+                          {{ follow_band and follow_step
+                             and live_band not in ['', 'unknown', 'unavailable']
+                             and live_nl and live_at_old and not live_at_new }}
+                    then:
+                      - if:
+                          - condition: template
+                            value_template: "{{ live_pct | int > 0 }}"
+                        then:
+                          - action: light.turn_on
+                            continue_on_error: true
+                            target:
+                              entity_id: "{{ dimmer_light }}"
+                            data:
+                              brightness_pct: "{{ live_pct | int }}"
+                              transition: "{{ follow_transition | int }}"
+                        else:
+                          - action: light.turn_off
+                            continue_on_error: true
+                            target:
+                              entity_id: "{{ dimmer_light }}"
+                            data:
+                              transition: "{{ follow_transition | int }}"
       # ==============================================================
       # ZONE SCENE SYNC - a house-wide Natural Light scene was recalled
       # by something else. Bring the cans along at the band level; the
