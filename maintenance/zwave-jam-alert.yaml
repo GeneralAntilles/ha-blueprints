@@ -3,7 +3,7 @@
   description: 'Phone push + HA drawer entry when the Z-Wave controller stays jammed for 5
     minutes; short jams are normal noise on this stick and stay quiet. The drawer entry clears
     when the controller is ready again, with a follow-up push only after a jam that alerted.
-    The status entity is the ZWA-2 despite its legacy z_stick_gen5 id. Added 2026-11-06.'
+    Added 2026-11-06.'
   mode: queued
   triggers:
   - trigger: state
