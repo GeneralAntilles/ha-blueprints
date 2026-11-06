@@ -75,9 +75,14 @@
                   target:
                     entity_id: "{{ doors_to_command }}"
             - if:
-                - condition: template
+                - alias: >-
+                    A door was commanded (lock.lock returns once the lock
+                    answers, so it may already read locked; the hold must
+                    still run) or one isn't locked
+                  condition: template
                   value_template: >-
-                    {{ all_doors | reject('is_state', 'locked') | list
+                    {{ doors_to_command | count > 0 or
+                       all_doors | reject('is_state', 'locked') | list
                        | count > 0 }}
               then:
                 - alias: Wait for locked (good locks take 1-3 s)
