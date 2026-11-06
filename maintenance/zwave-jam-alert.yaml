@@ -1,0 +1,61 @@
+- id: system_zwave_jam_alert
+  alias: 'System: Z-Wave - Controller Jam Alert'
+  description: 'Phone push + HA drawer entry when the Z-Wave controller stays jammed for 5
+    minutes; short jams are normal noise on this stick and stay quiet. The drawer entry clears
+    when the controller is ready again, with a follow-up push only after a jam that alerted.
+    The status entity is the ZWA-2 despite its legacy z_stick_gen5 id. Added 2026-11-06.'
+  mode: queued
+  triggers:
+  - trigger: state
+    entity_id: sensor.z_stick_gen5_usb_controller_status
+    to: jammed
+    for: '00:05:00'
+    id: jammed
+  - trigger: state
+    entity_id: sensor.z_stick_gen5_usb_controller_status
+    to: ready
+    id: ready
+  conditions: []
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: jammed
+      sequence:
+      - action: notify.mobile_app_iphone_13_pro
+        data:
+          title: Z-Wave controller jammed
+          message: Jammed for 5 minutes. Z-Wave lights, remotes and sensors may not respond
+            until it clears. Restarting Home Assistant cleared the Nov 3 jam.
+          data:
+            tag: zwave_jam
+            group: zwave
+            push:
+              interruption-level: time-sensitive
+      - action: persistent_notification.create
+        data:
+          notification_id: zwave_jam
+          title: Z-Wave controller jammed
+          message: Jammed since {{ (now() - timedelta(minutes=5)).strftime('%-I:%M %p') }}.
+            Z-Wave devices may not respond until it clears.
+    - conditions:
+      - condition: trigger
+        id: ready
+      sequence:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: zwave_jam
+      # Dismiss on every ready (covers jammed -> restart -> ready); push only
+      # for a direct recovery from a jam long enough to have alerted.
+      - condition: template
+        value_template: >-
+          {{ trigger.from_state is not none
+             and trigger.from_state.state == 'jammed'
+             and (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() >= 300 }}
+      - action: notify.mobile_app_iphone_13_pro
+        data:
+          title: Z-Wave controller recovered
+          message: Ready again after {{ ((trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() / 60) | round(0) | int }} minutes jammed.
+          data:
+            tag: zwave_jam
+            group: zwave

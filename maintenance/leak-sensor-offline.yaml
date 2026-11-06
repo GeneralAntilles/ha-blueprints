@@ -1,0 +1,79 @@
+- id: safety_leak_sensor_offline
+  alias: 'Safety: Home - Leak Sensor Offline Alert'
+  description: 'Phone push + HA drawer entry when a leak sensor has been unavailable for 30
+    minutes, repeated at 09:00 daily until fixed. The Water Leak Alarm only fires on wet, so
+    without this an offline sensor is silent (the Kitchen sensor sat offline from 2026-10-02
+    unnoticed). A follow-up push says when a long outage ends. Keep the sensor list in sync
+    with the Water Leak Alarm. Added 2026-11-06.'
+  mode: queued
+  triggers:
+  - trigger: state
+    entity_id:
+    - binary_sensor.upstairs_bathroom_sink_leak_sensor_water_leak
+    - binary_sensor.shelly_flood_water_leak
+    to:
+    - unavailable
+    - unknown
+    for: '00:30:00'
+    id: offline
+  - trigger: state
+    entity_id:
+    - binary_sensor.upstairs_bathroom_sink_leak_sensor_water_leak
+    - binary_sensor.shelly_flood_water_leak
+    from:
+    - unavailable
+    - unknown
+    to:
+    - 'on'
+    - 'off'
+    id: back
+  - trigger: time
+    at: 09:00:00
+    id: daily
+  conditions: []
+  actions:
+  - variables:
+      sensors:
+      - binary_sensor.upstairs_bathroom_sink_leak_sensor_water_leak
+      - binary_sensor.shelly_flood_water_leak
+      offline: >-
+        {% set ns = namespace(names=[]) %}
+        {% for e in sensors if states(e) in ['unavailable', 'unknown'] %}
+          {% set ns.names = ns.names + [device_attr(e, 'name_by_user') or device_attr(e, 'name') or e] %}
+        {% endfor %}
+        {{ ns.names }}
+      trigger_id: "{{ trigger.id | default('manual') }}"
+  - if:
+    - condition: template
+      value_template: >-
+        {{ trigger_id == 'back'
+           and (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() >= 1800 }}
+    then:
+    - action: notify.mobile_app_iphone_13_pro
+      data:
+        title: Leak sensor back online
+        message: "{{ device_attr(trigger.entity_id, 'name_by_user') or device_attr(trigger.entity_id, 'name') or trigger.to_state.name }} is reporting again."
+        data:
+          group: water_leak
+  - if:
+    - condition: template
+      value_template: '{{ offline | count > 0 }}'
+    then:
+    - action: persistent_notification.create
+      data:
+        notification_id: leak_sensor_offline
+        title: Leak sensor offline
+        message: "{{ offline | join(', ') }} can't report leaks right now."
+    - condition: template
+      value_template: "{{ trigger_id != 'back' }}"
+    - action: notify.mobile_app_iphone_13_pro
+      data:
+        title: Leak sensor offline
+        message: "{{ offline | join(', ') }} can't report leaks right now."
+        data:
+          tag: leak_sensor_offline
+          group: water_leak
+    else:
+    - action: persistent_notification.dismiss
+      data:
+        notification_id: leak_sensor_offline
