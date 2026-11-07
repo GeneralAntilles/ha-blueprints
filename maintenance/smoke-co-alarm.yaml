@@ -1,0 +1,97 @@
+- id: safety_smoke_co_alarm
+  alias: 'Safety: Home - Smoke & CO Alarm'
+  description: 'Critical push to both phones + HA drawer entry when the First Alert detector
+    reports smoke or carbon monoxide; the drawer entry clears itself and a follow-up push
+    says so when it stops. Fires from any prior state, so a detector that reconnects already
+    alarming still alerts. The test button sends a quiet push to Ryan only, as an end-to-end
+    check. Added 2026-11-07.'
+  mode: parallel
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.smoke_co_alarm_smoke_detected
+    to: 'on'
+    id: smoke
+  - trigger: state
+    entity_id: binary_sensor.smoke_co_alarm_carbon_monoxide_detected
+    to: 'on'
+    id: co
+  - trigger: state
+    entity_id: binary_sensor.smoke_co_alarm_smoke_detected
+    to: 'off'
+    id: smoke_clear
+  - trigger: state
+    entity_id: binary_sensor.smoke_co_alarm_carbon_monoxide_detected
+    to: 'off'
+    id: co_clear
+  - trigger: state
+    entity_id: binary_sensor.smoke_co_alarm_smoke_alarm_test
+    to: 'on'
+    id: test
+  conditions: []
+  actions:
+  - variables:
+      hazard: '{{ ''Carbon monoxide'' if trigger.id.startswith(''co'') else ''Smoke'' }}'
+      tag: 'smoke_co_{{ ''co'' if trigger.id.startswith(''co'') else ''smoke'' }}'
+  - choose:
+    - conditions:
+      - condition: trigger
+        id:
+        - smoke
+        - co
+      sequence:
+      - parallel:
+        - action: notify.mobile_app_iphone_13_pro
+          continue_on_error: true
+          data: &alarm_push
+            title: '🚨 {{ hazard }} detected'
+            message: '{{ hazard }} alarm at home. Get out and call 911 if this is real.'
+            data:
+              tag: '{{ tag }}'
+              group: smoke_co
+              push:
+                sound:
+                  name: default
+                  critical: 1
+                  volume: 1.0
+        - action: notify.mobile_app_callans_iphone
+          continue_on_error: true
+          data: *alarm_push
+        - action: persistent_notification.create
+          continue_on_error: true
+          data:
+            notification_id: '{{ tag }}'
+            title: '{{ hazard }} alarm'
+            message: '{{ hazard }} detected at {{ now().strftime(''%-I:%M %p'') }}.'
+    - conditions:
+      - condition: trigger
+        id:
+        - smoke_clear
+        - co_clear
+      sequence:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: '{{ tag }}'
+      # Dismiss on every clear reading (covers alarm -> offline -> clear); push
+      # only for a direct alarm -> clear so reconnects stay quiet.
+      - condition: template
+        value_template: '{{ trigger.from_state.state == ''on'' }}'
+      - parallel:
+        - action: notify.mobile_app_iphone_13_pro
+          continue_on_error: true
+          data: &clear_push
+            title: '{{ hazard }} alarm cleared'
+            message: The detector no longer reports {{ hazard | lower }}.
+            data:
+              tag: '{{ tag }}'
+              group: smoke_co
+        - action: notify.mobile_app_callans_iphone
+          continue_on_error: true
+          data: *clear_push
+    - conditions:
+      - condition: trigger
+        id: test
+      sequence:
+      - action: notify.mobile_app_iphone_13_pro
+        data:
+          title: Smoke alarm test
+          message: Home Assistant received the detector's test button.
