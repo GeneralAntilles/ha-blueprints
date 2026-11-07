@@ -305,8 +305,8 @@
                   continue_on_error: true
                   target:
                     entity_id:
-                      - media_player.living_room_3
-                      - media_player.living_room_2_2
+                      - media_player.kitchenpod
+                      - media_player.coffeepod
                 - alias: Apple TVs to sleep (TV follows via HDMI-CEC)
                   action: media_player.turn_off
                   continue_on_error: true

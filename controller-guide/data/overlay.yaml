@@ -105,7 +105,7 @@ labels:
   script.comfort_living_room_toggle_white_noise:
     short: Nothing yet
     long: Nothing yet (meant for white noise, but no smart plug is set up)
-  ? "device:climate.set_hvac_mode:climate.wheels_climate@hvac_mode=heat_cool + tts.speak:tts.google_en_com@cache=True@media_player_entity_id=media_player.living_room_3@message=tpl:5446d493"
+  ? "device:climate.set_hvac_mode:climate.wheels_climate@hvac_mode=heat_cool + tts.speak:tts.google_en_com@cache=True@media_player_entity_id=media_player.kitchenpod@message=tpl:5446d493"
   : short: Warm up the car
     long: Turns on the Tesla's climate and announces it on the living room speaker
 
