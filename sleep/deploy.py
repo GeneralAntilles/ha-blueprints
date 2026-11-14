@@ -8,7 +8,7 @@ Run from the repo root:
 Commands:
     helpers [--dry-run]                 create missing input_booleans
     template-helper [--dry-run]         create/update House Asleep (+ Waiting)
-    push automations <id>...            back up live config, then push from sleep/ or security/automations.yaml
+    push automations <id>...            back up live config, then push from sleep/, security/ or media/automations.yaml
     push scripts <object_id>...         same, from sleep/scripts.yaml
     patch-automation <id> <path>=<json> back up, set one key (dotted path) in a live automation
     render <file> [vars.json]           render a template file via /api/template
@@ -207,7 +207,8 @@ def cmd_template_helper(dry: bool) -> None:
 
 def cmd_push(kind: str, idents: list[str]) -> None:
     if kind == "automations":
-        items = {a["id"]: a for f in (HERE / "automations.yaml", ROOT / "security" / "automations.yaml")
+        items = {a["id"]: a for f in (HERE / "automations.yaml", ROOT / "security" / "automations.yaml",
+                                       ROOT / "media" / "automations.yaml")
                  if f.exists() for a in yaml.safe_load(f.read_text())}
         k = "automation"
     elif kind == "scripts":

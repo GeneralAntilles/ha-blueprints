@@ -1,0 +1,63 @@
+# Media automations. Deploy with:
+#   uv run --with pyyaml --with websockets sleep/deploy.py push automations <id>
+# Tested 2026-11-14 on KitchenPod: media_player.media_play resumes at the
+# same spot after Apple Home's Home Away scene pauses it, with the phone that
+# started the music off Wi-Fi, and after the HomePod drops from paused to
+# idle (it does that exactly 8 min after a pause, keeping the track).
+
+- id: media_resume_homepods_on_return
+  alias: 'Media: Resume HomePods on Return'
+  description: >-
+    Home Away on: remember each HomePod that is playing, or that paused in
+    the last 5 minutes (covers pausing by hand on the way out; the Away
+    scene pauses the rest). Home Away off within 60 minutes: send play to
+    those HomePods, skipping any already playing, and nothing while a
+    bedroom is asleep. Gone longer: nothing resumes. The list lives only in
+    this run, so it can never replay later; an HA restart while away drops
+    it (nothing plays). TVs are left out on purpose.
+  mode: restart
+  triggers:
+    - trigger: state
+      entity_id: input_boolean.home_away
+      to: 'on'
+  actions:
+    - variables:
+        homepods:
+          - media_player.kitchenpod
+          - media_player.coffeepod
+          - media_player.bedroom_homepod
+          - media_player.studio
+          - media_player.studiopod
+        to_resume: >-
+          {% set ns = namespace(out=[]) %}
+          {% for e in homepods %}
+            {% set s = states[e] %}
+            {% if s and (s.state == 'playing' or (s.state == 'paused'
+                  and (now() - s.last_changed).total_seconds() < 300)) %}
+              {% set ns.out = ns.out + [e] %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.out }}
+    - condition: template
+      value_template: '{{ to_resume | count > 0 }}'
+    - wait_for_trigger:
+        - trigger: state
+          entity_id: input_boolean.home_away
+          to: 'off'
+      timeout: '01:00:00'
+      continue_on_timeout: false
+    - condition: state
+      entity_id:
+        - input_boolean.master_bedroom_asleep
+        - input_boolean.guest_bedroom_asleep
+      state: 'off'
+    - variables:
+        targets: >-
+          {{ to_resume | reject('is_state', ['playing', 'unavailable', 'unknown'])
+             | list }}
+    - condition: template
+      value_template: '{{ targets | count > 0 }}'
+    - action: media_player.media_play
+      continue_on_error: true
+      target:
+        entity_id: '{{ targets }}'
