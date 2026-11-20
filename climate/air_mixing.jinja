@@ -1,0 +1,235 @@
+{#- Air mixing: run the central blower (fan "on" on both ecobees, which opens
+    both zone dampers) when a room's CO2 builds up, without blowing a wet
+    coil's water back into the house (2026-11-19). Deployed to
+    /config/custom_templates/air_mixing.jinja; used by the
+    climate_air_mixing automation (start/end) and sensor.air_mixing_trace
+    (the Logic tab), so the view can never disagree with the automation.
+    Ownership and the fan commands stay in the automation.
+
+    Evidence (30 days to 2026-11-19, climate/air-mixing.yaml header): with
+    the blower running, Bedroom CO2 falls ~420 ppm/h (upstairs-only call,
+    leaky damper) to ~850 ppm/h (downstairs call). Temperature stratification is logged in the summary only: the
+    "hot upstairs" is mostly the Office's own computer heat.
+
+    decide() is pure (inputs passed in). Returns JSON:
+      active, start, end, shadow, trial, elapsed (s), why_end, starts_8h,
+      min_24h, budget_out, state/mode/decided/gates (the Logic-tab ladder:
+      idle = START checks, running = KEEP-RUNNING checks).
+
+    run (input_text.air_mixing_run, <= 255 chars):
+      active: {"s": start_ts, "o": [owned climates], "sh": 1 if shadow,
+               "t": 1 if trial, "h": history, "w": wet_until?}
+      idle:   {"e": last_end_ts, "h": [[start_ts, run_s], ...last 24 h], "w"?, "c"?}
+      also:   "m" minutes this run may last (30, or what's left of the 24-h
+              budget), "x" first stop attempt (stopping: ownership is kept
+              until both fans report auto), "c" when an ecobee last stopped
+              reporting cooling (backs up the power-detected compressor),
+              "w" set on HA start (now + 45 min: a cooling cycle may have run
+              while HA was down).
+    Not covered: a power loss within ~15 min of a start can restore an
+    older run record while both ecobees stay on fan "on" (HomeKit has no
+    fan timer). -#}
+
+{%- set WET_MIN = 45 -%}{%- set MAX_RUN_MIN = 30 -%}
+{%- set COOLDOWN_MIN = 60 -%}{%- set MAX_STARTS_8H = 3 -%}{%- set MAX_MIN_24H = 90 -%}
+{%- set HUMID_DP = 56 -%}{%- set BED_CLEAR = 900 -%}{%- set ROOM_CLEAR = 1000 -%}
+
+{%- macro r(x) -%}{{ x | round(0) | int }}{%- endmacro -%}
+
+{%- macro decide(run, now_ts, shadow, trial_ts, demand_on, bed_co2, room_co2_max,
+                 comp_state, comp_changed_ts, heat_state,
+                 actions, fan_modes, idp, odp) -%}
+  {%- set active = run.s is defined -%}
+  {%- set owned = run.o | default([]) -%}
+  {%- set elapsed = now_ts - (run.s | default(now_ts) | int) -%}
+  {%- set hist = run.h | default([]) | selectattr('0', 'gt', now_ts - 86400) | list -%}
+  {%- set starts_8h = hist | selectattr('0', 'gt', now_ts - 28800) | list | length -%}
+  {%- set min_24h = ((hist | map(attribute='1') | sum) / 60) | round(0) -%}
+  {%- set trial = trial_ts > (run.e | default(0) | float) and trial_ts > now_ts - 120 -%}
+  {#- calls: compressor (power-detected) or furnace, or either ecobee asking -#}
+  {%- set calling = comp_state == 'on' or heat_state == 'on'
+       or 'cooling' in actions or 'heating' in actions -%}
+  {%- set comp_known = comp_state in ['on', 'off'] -%}
+  {%- set cool_end_ts = [comp_changed_ts if comp_state == 'off' else now_ts, run.c | default(0) | float] | max -%}
+  {%- set cool_off_min = (now_ts - cool_end_ts) / 60 -%}
+  {%- set boot_wait_s = (run.w | default(0) | float) - now_ts -%}
+  {%- set boot_wait_min = (boot_wait_s / 60) | round(0, 'ceil') | int -%}
+  {%- set wet = not comp_known or comp_state == 'on' or 'cooling' in actions
+       or now_ts < cool_end_ts + WET_MIN * 60 or boot_wait_s > 0 -%}
+  {%- set dp_ok = idp is is_number and odp is is_number -%}
+  {#- a known-dry house is never blocked; otherwise block when outdoor is wetter or unknown -#}
+  {%- set dry_inside = idp is is_number and idp | float < HUMID_DP -%}
+  {%- set humid = not dry_inside and (not dp_ok or odp | float > idp | float) -%}
+  {%- set since_end_min = ((now_ts - (run.e | default(0) | float)) / 60) -%}
+  {%- set cooling_down = since_end_min < COOLDOWN_MIN -%}
+  {%- set budget_left = MAX_MIN_24H - min_24h -%}
+  {%- set budget_out = starts_8h >= MAX_STARTS_8H or budget_left < 10 -%}
+  {%- set allow_min = ([MAX_RUN_MIN, budget_left] | min) if not trial else MAX_RUN_MIN -%}
+  {%- set run_min = run.m | default(MAX_RUN_MIN) | float -%}
+  {%- set manual = fan_modes | reject('eq', 'auto') | list | length > 0 -%}
+  {%- set want = demand_on or trial -%}
+  {%- set start = not active and want and not calling and not wet and not humid
+       and not manual and (trial or (not cooling_down and not budget_out)) -%}
+  {#- keep running: ours, short, no call, not humid, CO2 not yet cleared -#}
+  {%- set released = not run.sh | default(0) and active
+       and (owned | length == 0 or fan_modes | select('eq', 'auto') | list | length > 0) -%}
+  {%- set cleared = not run.t | default(0) and bed_co2 is is_number and bed_co2 | float <= BED_CLEAR
+       and (room_co2_max is not is_number or room_co2_max | float <= ROOM_CLEAR) -%}
+  {%- set disabled = active and not run.sh | default(0) and not run.t | default(0) and shadow -%}
+  {%- set why_end = 'stopping' if run.x is defined else ('released' if released else ('disabled' if disabled
+       else ('call' if calling or wet else ('maxrun' if elapsed >= run_min * 60
+       else ('humid' if humid else ('cleared' if cleared else '')))))) -%}
+  {%- set end = active and why_end != '' -%}
+  {%- set bedv = bed_co2 | float if bed_co2 is is_number else none -%}
+  {%- set roomv = room_co2_max | float if room_co2_max is is_number else none -%}
+  {%- set idpv = idp | float if idp is is_number else none -%}
+  {%- set odpv = odp | float if odp is is_number else none -%}
+  {%- set dp_note = 'indoor ' ~ (r(idpv) if idpv is number else '?') ~ '°F, outdoor ' ~ (r(odpv) if odpv is number else '?') ~ '°F' -%}
+  {%- set g_humid = {'k': 'humid', 'q': 'House not already humid', 'short': 'Humid inside + wetter outside',
+       'unit': '°F dew pt in', 'v': idpv, 't': HUMID_DP, 't_alt': HUMID_DP, 'cmp': '>=', 'lo': 40, 'hi': 65,
+       'fail': humid, 'reason': 'House is humid and outdoor air is wetter (' ~ dp_note ~ ')'
+         if dp_ok else 'Can’t see the dew points (' ~ dp_note ~ ')',
+       'note': 'blocks only when indoor dew pt ≥ ' ~ HUMID_DP ~ '°F AND outdoor is wetter; a dry house is never blocked'} -%}
+  {%- if not active -%}
+    {%- set gates = [
+      {'k': 'demand', 'q': 'Stale air (CO2)', 'short': 'CO2 is fine', 'unit': 'ppm bedroom',
+       'v': bedv, 't': 1100, 't_alt': 1100, 'cmp': '<', 'lo': 400, 'hi': 1600, 'fail': not want,
+       'reason': 'CO2 is fine', 'note': ('trial run requested' if trial else
+         'Bedroom ≥ 1100 or another room ≥ 1300 (now ' ~ (r(roomv) if roomv is number else '?') ~ '), held 15 min')},
+      {'k': 'call', 'q': 'No heat or cool call', 'short': 'HVAC is running', 'unit': '',
+       'v': none, 't': none, 't_alt': none, 'cmp': '=', 'lo': 0, 'hi': 1, 'fail': calling,
+       'reason': 'The heat or AC is running', 'note': 'the thermostats own the blower during a call'},
+      {'k': 'wet', 'q': 'Coil dry', 'short': 'Coil still wet', 'unit': 'min since cooling',
+       'v': (cool_off_min | round(0)) if comp_known else none, 't': WET_MIN, 't_alt': WET_MIN, 'cmp': '<',
+       'lo': 0, 'hi': 120, 'fail': wet,
+       'reason': ('Waiting out a restart (' ~ boot_wait_min ~ ' min left)' if boot_wait_min > 0 else
+         ('Can’t see the compressor' if not comp_known else 'Coil may still be wet from cooling')),
+       'note': WET_MIN ~ ' min after the compressor stops, and after every HA restart'},
+      g_humid,
+      {'k': 'manual', 'q': 'Fans on auto', 'short': 'Fan set by hand', 'unit': '',
+       'v': none, 't': none, 't_alt': none, 'cmp': '=', 'lo': 0, 'hi': 1, 'fail': manual,
+       'reason': 'A thermostat fan is already set by hand', 'note': 'never fights a manual fan setting'},
+      {'k': 'cooldown', 'q': 'Rested since last run', 'short': 'Too soon', 'unit': 'min since last run',
+       'v': since_end_min | round(0) if since_end_min < 1440 else none, 't': COOLDOWN_MIN, 't_alt': COOLDOWN_MIN,
+       'cmp': '<', 'lo': 0, 'hi': 180, 'fail': cooling_down and not trial, 'reason': 'Ran less than an hour ago',
+       'note': 'skipped for a trial run' if trial else none},
+      {'k': 'budget', 'q': 'Within daily budget', 'short': 'Budget used', 'unit': 'min in 24 h',
+       'v': min_24h, 't': MAX_MIN_24H, 't_alt': MAX_MIN_24H, 'cmp': '>=', 'lo': 0, 'hi': 120,
+       'fail': budget_out and not trial, 'reason': 'Daily budget used (' ~ starts_8h ~ ' starts in 8 h, ' ~ min_24h ~ ' min in 24 h)',
+       'note': '≤ ' ~ MAX_STARTS_8H ~ ' starts per 8 h and ≤ ' ~ MAX_MIN_24H ~ ' min per 24 h'},
+    ] -%}
+  {%- else -%}
+    {%- set gates = [
+      {'k': 'stopping', 'q': 'Not stopping', 'short': 'Putting fans back on auto', 'unit': '',
+       'v': none, 't': none, 't_alt': none, 'cmp': '=', 'lo': 0, 'hi': 1, 'fail': run.x is defined,
+       'reason': 'Putting the fans back on auto (retrying)', 'note': 'ownership is kept until both report auto'},
+      {'k': 'owned', 'q': 'Fans still ours', 'short': 'Fan changed by hand', 'unit': '',
+       'v': none, 't': none, 't_alt': none, 'cmp': '=', 'lo': 0, 'hi': 1, 'fail': released,
+       'reason': 'Someone changed a thermostat fan', 'note': 'a manual change releases both thermostats'},
+      {'k': 'enabled', 'q': 'Still enabled', 'short': 'Turned off', 'unit': '',
+       'v': none, 't': none, 't_alt': none, 'cmp': '=', 'lo': 0, 'hi': 1, 'fail': disabled,
+       'reason': 'Air mixing was switched off'},
+      {'k': 'call', 'q': 'No heat or cool call', 'short': 'HVAC started', 'unit': '',
+       'v': none, 't': none, 't_alt': none, 'cmp': '=', 'lo': 0, 'hi': 1, 'fail': calling or wet,
+       'reason': 'Heat or AC started', 'note': 'back to auto at once, so the blower stops with the compressor'},
+      {'k': 'maxrun', 'q': 'Under ' ~ run_min | int ~ ' min', 'short': 'Ran ' ~ run_min | int ~ ' min', 'unit': 'min',
+       'v': (elapsed / 60) | round(1), 't': run_min | int, 't_alt': run_min | int, 'cmp': '>=', 'lo': 0, 'hi': 40,
+       'fail': elapsed >= run_min * 60, 'reason': 'Reached the ' ~ run_min | int ~ '-min limit',
+       'note': 'shortened to what is left of the 90-min daily budget' if run_min < MAX_RUN_MIN else none},
+      g_humid,
+      {'k': 'clearing', 'q': 'CO2 still high', 'short': 'CO2 cleared', 'unit': 'ppm bedroom',
+       'v': bedv, 't': BED_CLEAR, 't_alt': BED_CLEAR, 'cmp': '<=', 'lo': 400, 'hi': 1600, 'fail': cleared,
+       'reason': 'CO2 is back down', 'note': ('trial: runs the full ' ~ MAX_RUN_MIN ~ ' min') if run.t | default(0) else
+         ('Bedroom ≤ ' ~ BED_CLEAR ~ ' and others ≤ ' ~ ROOM_CLEAR)},
+    ] -%}
+  {%- endif -%}
+  {%- set first = namespace(i=-1) -%}
+  {%- for g in gates -%}
+    {%- if first.i < 0 and g.fail -%}{%- set first.i = loop.index0 -%}{%- endif -%}
+  {%- endfor -%}
+  {%- set tag = ' (shadow)' if ((run.sh | default(0) == 1) if active else (shadow and not trial)) else '' -%}
+  {%- if not active -%}
+    {%- set state = ('Starting the blower' ~ tag) if start else (gates[first.i].reason if first.i >= 0 else 'Idle') -%}
+  {%- elif end -%}
+    {%- set state = 'Ending: ' ~ gates[first.i].reason ~ tag -%}
+  {%- else -%}
+    {%- set state = 'Mixing' ~ tag -%}
+  {%- endif -%}
+  {{- {'active': active, 'start': start, 'end': end, 'shadow': shadow, 'trial': trial, 'elapsed': elapsed,
+       'allow_min': allow_min, 'run_shadow': (run.sh | default(0) == 1) if active else shadow,
+       'why_end': why_end, 'starts_8h': starts_8h, 'min_24h': min_24h, 'budget_out': budget_out,
+       'want': want, 'hist': hist,
+       'state': state, 'mode': 'running' if active else 'idle', 'decided': first.i, 'gates': gates} | to_json -}}
+{%- endmacro -%}
+
+{#- Live inputs, shared by the automation and the trace. -#}
+{%- macro inputs() -%}
+  {%- set raw = states('input_text.air_mixing_run') -%}
+  {#- Compressor from the HVAC monitor's own cycle record, not the template
+      sensors' last_changed (a template reload resets that). p r/x = running
+      or just stopped; idle: wet clock from the later of the compressor drop
+      (d) and the call ending (co), so a call whose start the power detector
+      missed still counts. -#}
+  {%- set cr = states('input_text.hvac_cycle') -%}
+  {%- set cyc = (cr | from_json) if cr.startswith('{') else {} -%}
+  {%- set comp_state = 'on' if cyc.p | default('') in ['r', 'x'] else ('off' if cyc.p | default('') == 'i' else 'unavailable') -%}
+  {%- set comp_off_ts = [cyc.d | default(0), cyc.co | default(0)] | max -%}
+  {%- set heat = states('binary_sensor.hvac_heat_call') -%}
+  {%- set rooms = ['sensor.airgradient_living_room_carbon_dioxide',
+                   'sensor.guest_bedroom_air_quality_monitor_carbon_dioxide',
+                   'sensor.office_air_quality_monitor_carbon_dioxide',
+                   'sensor.downstairs_thermostat_ecobee_carbon_dioxide'] | map('states') | select('is_number') | map('float') | list -%}
+  {%- set tb = states('input_button.air_mixing_trial') -%}
+  {{- {'run': (raw | from_json) if raw.startswith('{') else {},
+       'now_ts': as_timestamp(now()) | int,
+       'shadow': not is_state('input_boolean.air_mixing_enabled', 'on'),
+       'trial_ts': as_timestamp(tb, 0),
+       'demand_on': is_state('binary_sensor.air_mixing_co2_demand', 'on'),
+       'bed_co2': states('sensor.bedroom_co2_carbon_dioxide'),
+       'room_co2_max': rooms | max if rooms else 'unknown',
+       'comp_state': comp_state,
+       'comp_changed_ts': comp_off_ts,
+       'heat_state': heat,
+       'actions': [state_attr('climate.studio_upstairs_thermostat', 'hvac_action'), state_attr('climate.downstairs', 'hvac_action')],
+       'fan_modes': [state_attr('climate.studio_upstairs_thermostat', 'fan_mode'), state_attr('climate.downstairs', 'fan_mode')],
+       'idp': states('sensor.indoor_dew_point'), 'odp': states('sensor.outdoor_dewpoint')} | to_json -}}
+{%- endmacro -%}
+
+{%- macro run_decide() -%}
+  {%- set i = inputs() | from_json -%}
+  {{- decide(i.run, i.now_ts, i.shadow, i.trial_ts, i.demand_on, i.bed_co2, i.room_co2_max,
+             i.comp_state, i.comp_changed_ts, i.heat_state,
+             i.actions, i.fan_modes, i.idp, i.odp) -}}
+{%- endmacro -%}
+
+{#- Upstairs (Studio + Guest) minus downstairs (Living, Bedroom, Kitchen, Laundry), Office
+    excluded (its own heat source). Logged only. -#}
+{%- macro floor_spread() -%}
+  {%- set up = ['sensor.studio_upstairs_thermostat_current_temperature', 'sensor.guest_bedroom_sensor_temperature']
+       | map('states') | select('is_number') | map('float') | list -%}
+  {%- set dn = ['sensor.airgradient_living_room_temperature', 'sensor.bedroom_co2_temperature',
+                'sensor.downstairs_current_temperature', 'sensor.laundry_room_sensor_air_temperature']
+       | map('states') | select('is_number') | map('float') | list -%}
+  {{- ((up | sum / up | count) - (dn | sum / dn | count)) | round(1) if up and dn else 'unknown' -}}
+{%- endmacro -%}
+
+{%- macro live() -%}
+  {%- set d = run_decide() | from_json -%}
+  {%- set run = (states('input_text.air_mixing_run') | from_json) if states('input_text.air_mixing_run').startswith('{') else {} -%}
+  {%- set mode = 'shadow' if d.run_shadow else 'live' -%}
+  {{- dict(d, kind='ladder',
+       tone=('good' if d.start or (d.active and not d.end) else 'paused'),
+       icon=('mdi:fan' if d.active else 'mdi:air-filter'),
+       kicker=(('Mixing' if d.active and not d.end else ('Ending the run' if d.end else ('Starting' if d.start else 'Blower on auto')))
+               ~ (' · shadow' if mode == 'shadow' else '')),
+       mode_label=('RUNNING' if d.active else 'IDLE'),
+       mode_text=('<b>Running</b>: every minute it checks whether to keep going; the first check that fails puts both fans back on auto.'
+                  if d.active else
+                  '<b>Idle</b>: all of these must pass to set both ecobee fans to <i>on</i> (both dampers open, the 6" intake ventilates). '
+                  ~ ('<b>Shadow mode</b>: logs what it would do, touches nothing.' if mode == 'shadow' else '')),
+       terminal=('All pass → keep mixing' if d.active else 'All pass → run the blower'),
+       run=run,
+       summary=('Bedroom CO2 ' ~ states('sensor.bedroom_co2_carbon_dioxide') ~ ' ppm · floor spread ' ~ floor_spread()
+                ~ '°F (logged only) · dew pt in ' ~ states('sensor.indoor_dew_point') ~ ' / out ' ~ states('sensor.outdoor_dewpoint')
+                ~ '°F · ' ~ d.starts_8h ~ ' starts / 8 h, ' ~ d.min_24h ~ ' min / 24 h')) | to_json -}}
+{%- endmacro -%}
