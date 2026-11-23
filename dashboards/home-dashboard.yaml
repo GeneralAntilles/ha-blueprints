@@ -5,11 +5,14 @@
 # card) before the A-E expansion: Attention / Outside / Power / Security
 # sections added. UI edits to the live dashboard are DRIFT — re-pull before
 # editing this file.
-# Light tiles call script.room_light_toggle: on-tap turns the room off if
-# anything is on, else recalls the room's Natural Light scene. Hold any tile
-# for more-info/brightness. Room tiles pass area_target (every light in the
-# area, so new Z-Wave/Matter lights join automatically) plus the Hue room
-# group. Keep lights' areas right in the registry and the tiles follow.
+# Light tiles call script.room_light_toggle (dashboards/room-light-toggle.yaml):
+# a tap turns the room off if anything is on, else on. Rooms are AREAS: every
+# light whose device is in the area belongs to the tile, and the tile's state
+# is group.room_lights_<area>, rebuilt from the registry by
+# dashboards/room-light-groups.yaml. Labels handle the exceptions: Not a Room
+# Light (never touched), Manual On Only (off with the room, never on),
+# Follows Natural Light (wall dimmers, lit via input_button.<area>_overhead_on).
+# Keep device areas right and the tiles follow. Hold a tile for its members.
 ---
 views:
   - title: Home
@@ -198,20 +201,22 @@ views:
           - type: heading
             heading: Lights
             icon: mdi:lightbulb-multiple
+          # Off = every room light in the house; on = the Home zone at Natural Light only.
           - type: tile
-            entity: light.home
+            entity: group.all_room_lights
             name: Everything
+            icon: mdi:home-lightbulb
+            color: amber
             tap_action: &everything_toggle
               action: perform-action
               perform_action: script.room_light_toggle
               data:
-                # Hue zone + the floor groups, so Z-Wave/Matter/Nanoleaf
-                # lights turn off too.
-                light_target:
-                  - light.home
-                  - light.downstairs_lights
-                  - light.upstairs_lights
+                floor_target:
+                  - main_floor
+                  - 2nd_floor
+                area_target: outside
                 scene_entity: scene.home_natural_light_6
+                on_scope: scene
             icon_tap_action: *everything_toggle
             hold_action:
               action: more-info
@@ -224,44 +229,47 @@ views:
             icon_tap_action: *common_toggle
             hold_action:
               action: more-info
-          # Floor tiles: light group helpers (Hue room groups + Z-Wave dimmers +
-          # Nanoleafs + Matter closet bulb on that floor). Off = every light on
-          # the floor; on = the floor's common zone at Natural Light only
-          # (bedrooms, baths and closets stay off).
+          # Floor tiles: off = every light on the floor; on = the floor's common zone
+          # at Natural Light only (bedrooms, baths and closets stay off).
           - type: tile
-            entity: light.downstairs_lights
+            entity: group.floor_lights_main_floor
             name: Downstairs
             icon: mdi:home-floor-1
+            color: amber
             tap_action: &downstairs_toggle
               action: perform-action
               perform_action: script.room_light_toggle
               data:
-                light_target: light.downstairs_lights
+                floor_target: main_floor
                 scene_entity: scene.common_natural_light_9
+                on_scope: scene
             icon_tap_action: *downstairs_toggle
             hold_action:
               action: more-info
           - type: tile
-            entity: light.upstairs_lights
+            entity: group.floor_lights_2nd_floor
             name: Upstairs
             icon: mdi:home-floor-2
+            color: amber
             tap_action: &upstairs_toggle
               action: perform-action
               perform_action: script.room_light_toggle
               data:
-                light_target: light.upstairs_lights
+                floor_target: 2nd_floor
                 scene_entity: scene.upstairs_common_natural_light_16
+                on_scope: scene
             icon_tap_action: *upstairs_toggle
             hold_action:
               action: more-info
           - type: tile
-            entity: light.living_room
+            entity: group.room_lights_living_room
             name: Living Room
+            icon: mdi:sofa
+            color: amber
             tap_action: &living_room_toggle
               action: perform-action
               perform_action: script.room_light_toggle
               data:
-                light_target: light.living_room
                 area_target: living_room
                 scene_entity: scene.living_room_natural_light_2
             icon_tap_action: *living_room_toggle
@@ -286,65 +294,71 @@ views:
             hold_action:
               action: more-info
           - type: tile
-            entity: light.kitchen
+            entity: group.room_lights_kitchen
             name: Kitchen
+            icon: mdi:countertop
+            color: amber
             tap_action: &kitchen_toggle
               action: perform-action
               perform_action: script.room_light_toggle
               data:
-                light_target: light.kitchen
                 area_target: kitchen
                 scene_entity: scene.kitchen_natural_light
             icon_tap_action: *kitchen_toggle
             hold_action:
               action: more-info
           - type: tile
-            entity: light.bedroom
+            entity: group.room_lights_bedroom
             name: Bedroom
+            icon: mdi:bed-king
+            color: amber
             tap_action: &bedroom_toggle
               action: perform-action
               perform_action: script.room_light_toggle
               data:
-                light_target: light.bedroom
                 area_target: bedroom
                 scene_entity: scene.bedroom_natural_light_7
             icon_tap_action: *bedroom_toggle
             hold_action:
               action: more-info
           - type: tile
-            entity: light.office
+            entity: group.room_lights_office
             name: Office
+            icon: mdi:desk
+            color: amber
             tap_action: &office_toggle
               action: perform-action
               perform_action: script.room_light_toggle
               data:
-                light_target: light.office
                 area_target: office
                 scene_entity: scene.office_natural_light_4
             icon_tap_action: *office_toggle
             hold_action:
               action: more-info
           - type: tile
-            # Own script, not room_light_toggle: the dimmer automations can't
-            # sync on their own room scene, so on has to light the overheads
-            # itself. Off still covers every light in the Studio area.
-            entity: light.studio
+            entity: group.room_lights_studio
             name: Studio
+            icon: mdi:palette
+            color: amber
             tap_action: &studio_toggle
               action: perform-action
-              perform_action: script.studio_light_toggle
+              perform_action: script.room_light_toggle
+              data:
+                area_target: studio
+                scene_entity: scene.studio_natural_light_8
             icon_tap_action: *studio_toggle
             hold_action:
               action: more-info
+          # No Natural Light scene for this room -> everything turns on plainly
           - type: tile
-            entity: light.guest_room
+            entity: group.room_lights_guest_bedroom
             name: Guest Room
+            icon: mdi:bed-outline
+            color: amber
             tap_action: &guest_toggle
               action: perform-action
               perform_action: script.room_light_toggle
               data:
-                # No Natural Light scene exists for this room -> plain turn_on
-                light_target: light.guest_room
                 area_target: guest_bedroom
             icon_tap_action: *guest_toggle
             hold_action:
@@ -353,13 +367,14 @@ views:
           # (Hue "laundry" bulb entities are relics from the move, physical
           # location unknown). Re-add with a scene once Hue bulbs go in.
           - type: tile
-            entity: light.outside
+            entity: group.room_lights_outside
             name: Outside
+            icon: mdi:outdoor-lamp
+            color: amber
             tap_action: &outside_toggle
               action: perform-action
               perform_action: script.room_light_toggle
               data:
-                light_target: light.outside
                 area_target: outside
                 scene_entity: scene.outside_natural_light_10
             icon_tap_action: *outside_toggle
@@ -860,6 +875,36 @@ views:
                 - hidden_by: integration
             sort:
               method: friendly_name
+      # Room tiles are areas: a light with no area is on no tile, and a Hue
+      # bulb whose area differs from its Hue room is on the wrong one.
+      # (dashboards/room-light-audit-templates.yaml)
+      - type: grid
+        cards:
+          - type: heading
+            heading: Room Lights
+            icon: mdi:floor-plan
+          - type: markdown
+            grid_options:
+              columns: full
+            content: >-
+              {% set a = state_attr('sensor.lights_without_area', 'lights') %}
+              {% set m = state_attr('sensor.hue_area_mismatches', 'lights') %}
+              {% if a is none or m is none %}
+              ⚠️ The room light audit isn't reporting.
+              {% elif not a and not m %}
+              Every light has an area, and every Hue bulb's area matches its Hue room.
+              {% else %}
+              {% if m %}**Moved in the Hue app** (run `maintenance/sync-hue-areas.py --apply`):
+              {% for i in m %}
+              - {{ i }}
+              {% endfor %}{% endif %}
+              {% if a %}
+
+              **No area** (on no room tile):
+              {% for i in a %}
+              - {{ i }}
+              {% endfor %}{% endif %}
+              {% endif %}
       - type: grid
         cards:
           - type: heading

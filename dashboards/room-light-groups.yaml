@@ -1,0 +1,69 @@
+# Automation: keeps group.room_lights_<area>, group.floor_lights_<floor> and
+# group.all_room_lights in step with the area registry, so Home dashboard
+# light tiles show on when ANY light in the room is on (Hue or not) - the
+# same set script.room_light_toggle turns off. Rebuilt at start, whenever
+# the entity/device/area registries change, and hourly as a backstop.
+# Deploy: POST to /api/config/automation/config/lighting_room_light_groups.
+id: lighting_room_light_groups
+alias: 'Lighting: Home - Room Light Groups'
+description: 'Rebuilds group.room_lights_<area>, group.floor_lights_<floor> and
+  group.all_room_lights from the areas (minus Not a Room Light) for the Home
+  dashboard tiles. Source: ha-blueprints/dashboards/room-light-groups.yaml.'
+mode: restart
+triggers:
+  - trigger: homeassistant
+    event: start
+  - trigger: event
+    event_type: entity_registry_updated
+  - trigger: event
+    event_type: device_registry_updated
+  - trigger: event
+    event_type: area_registry_updated
+  - trigger: time_pattern
+    minutes: 7
+conditions: []
+actions:
+  # Debounce registry bursts (a rename fires several events)
+  - delay:
+      seconds: 5
+  - variables:
+      skip: "{{ label_entities('not_a_room_light') }}"
+  - repeat:
+      for_each: "{{ areas() }}"
+      sequence:
+        - variables:
+            members: >-
+              {{ area_entities(repeat.item) | select('match', 'light[.]')
+                 | reject('in', skip) | list }}
+        - if:
+            - condition: template
+              value_template: "{{ members | count > 0 }}"
+          then:
+            - action: group.set
+              data:
+                object_id: "room_lights_{{ repeat.item }}"
+                name: "{{ area_name(repeat.item) }} Lights"
+                icon: mdi:lightbulb-group
+                entities: "{{ members }}"
+  - repeat:
+      for_each: "{{ floors() }}"
+      sequence:
+        - variables:
+            members: >-
+              {% set ns = namespace(out=[]) %}
+              {% for a in floor_areas(repeat.item) %}{% set ns.out = ns.out + (area_entities(a) | select('match', 'light[.]') | list) %}{% endfor %}
+              {{ ns.out | reject('in', skip) | unique | list }}
+        - action: group.set
+          data:
+            object_id: "floor_lights_{{ repeat.item }}"
+            name: "{{ floor_name(repeat.item) }} Lights"
+            icon: mdi:lightbulb-group
+            entities: "{{ members }}"
+  - action: group.set
+    data:
+      object_id: all_room_lights
+      name: All Room Lights
+      icon: mdi:lightbulb-group
+      entities: >-
+        {{ areas() | map('area_entities') | sum(start=[]) | select('match', 'light[.]')
+           | reject('in', skip) | unique | list }}

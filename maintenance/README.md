@@ -27,3 +27,5 @@ Known plans: office Inovelli fan switch awaiting installation; outdoor lighting 
 Run `python3 maintenance/test-appliance-alarms.py` from the repository root (requires PyYAML and Jinja2). It simulates restart, dwell reset, reminders, recovery, power loss, and unavailable readings without sending notifications or controlling devices. HA configuration validation and live traces provide the integration checks. Active appliance timestamps were also verified across a real HA restart.
 
 Verified on 2026-09-12: HA config check valid with no errors or warnings; 34 Battery Notes entries loaded; battery and appliance traces finished without relevant errors; active appliance onset timestamps unchanged across HA restart; managed backup completed successfully at 14:48 America/Chicago. Next scheduled backup: September 13 at 03:00.
+
+`sync-hue-areas.py` (added 2026-11-23) copies each Hue bulb's Hue room onto its HA device area so the area-based Home dashboard room tiles follow moves made in the Hue app. Dry run by default, `--apply` to write; the Health tab's Room Lights card says when it's due.

@@ -1,0 +1,134 @@
+# script.room_light_toggle — source copy of the live script (scripts.yaml).
+# Deploy: POST this body to /api/config/script/config/room_light_toggle.
+#
+# Rooms are areas. Every light in the target areas (floors expand to their
+# areas) belongs to the room, so a light joins its room tile the moment its
+# device has an area. Labels carve out the exceptions:
+#   Not a Room Light       never touched (display backlights, status LEDs)
+#   Manual On Only         turned off with the room, never on (Studio
+#                          Bright Lights, closet bulbs, Disco Light)
+#   Follows Natural Light  wall dimmers; on presses the area's
+#                          input_button.*_overhead_on instead, so the
+#                          dimmer's own automation picks the band level
+# On = Natural Light scene (covers the area's Hue bulbs) + overhead buttons
+# + every other room light. on_scope: scene limits on to the scene alone
+# (floor/Everything tiles: the zone scene, dimmers via their sync scenes).
+alias: Room Light Toggle
+description: 'Toggle a room: anything on -> all off, else on. Rooms are areas
+  (and floors); labels Not a Room Light / Manual On Only / Follows Natural Light
+  handle the exceptions. Source: ha-blueprints/dashboards/room-light-toggle.yaml.'
+icon: mdi:lightbulb-multiple
+mode: parallel
+max: 10
+fields:
+  area_target:
+    name: Areas
+    required: false
+    selector:
+      area:
+        multiple: true
+  floor_target:
+    name: Floors
+    required: false
+    selector:
+      floor:
+        multiple: true
+  light_target:
+    name: Extra lights
+    description: Lights outside the areas to include (optional)
+    required: false
+    selector:
+      entity:
+        domain: light
+        multiple: true
+  scene_entity:
+    name: Natural Light Scene
+    description: Recalled when turning on
+    required: false
+    selector:
+      entity:
+        domain: scene
+  on_scope:
+    name: On scope
+    description: room = scene + overheads + every other room light; scene = the scene only
+    default: room
+    required: false
+    selector:
+      select:
+        options: [room, scene]
+  action_mode:
+    name: Action
+    default: toggle
+    required: false
+    selector:
+      select:
+        options: [toggle, 'on', 'off']
+sequence:
+  - variables:
+      areas: >-
+        {% set a = area_target | default([], true) %}
+        {% set a = [a] if a is string else a | list %}
+        {% set f = floor_target | default([], true) %}
+        {% set f = [f] if f is string else f | list %}
+        {% set ns = namespace(out=a) %}
+        {% for fl in f %}{% set ns.out = ns.out + floor_areas(fl) %}{% endfor %}
+        {{ ns.out | unique | list }}
+      base_lights: >-
+        {% set l = light_target | default([], true) %}
+        {{ [l] if l is string else l | list }}
+      area_lights: >-
+        {% set ns = namespace(out=[]) %}
+        {% for a in areas %}{% set ns.out = ns.out + (area_entities(a) | select('match', 'light[.]') | list) %}{% endfor %}
+        {{ ns.out | reject('in', label_entities('not_a_room_light')) | unique | list }}
+      live_lights: >-
+        {{ expand(base_lights + area_lights) | selectattr('state', 'in', ['on', 'off'])
+           | map(attribute='entity_id') | unique | list }}
+      any_on: >-
+        {{ expand(base_lights + area_lights) | selectattr('state', 'eq', 'on') | list | count > 0 }}
+      mode_: "{{ action_mode | default('toggle', true) }}"
+      turn_on: "{{ mode_ == 'on' or (mode_ == 'toggle' and not any_on) }}"
+      scene_set: "{{ scene_entity | default('', true) | string != '' }}"
+      room_scope: "{{ on_scope | default('room', true) != 'scene' }}"
+      buttons: >-
+        {% set ns = namespace(out=[]) %}
+        {% for a in areas %}{% set ns.out = ns.out + (area_entities(a) | select('match', 'input_button[.].*_overhead_on$') | list) %}{% endfor %}
+        {{ ns.out | unique | list }}
+      # The scene owns the Hue bulbs; without one they turn on plainly too
+      plain_on: >-
+        {% set skip = label_entities('manual_on_only') + label_entities('follows_natural_light')
+           + (integration_entities('hue') if scene_set else []) %}
+        {{ expand((area_lights + ([] if scene_set else base_lights)) | reject('in', skip) | list)
+           | selectattr('state', 'eq', 'off') | map(attribute='entity_id') | unique | list }}
+  - if:
+      - condition: template
+        value_template: "{{ not turn_on }}"
+    then:
+      - action: light.turn_off
+        target:
+          entity_id: "{{ live_lights }}"
+        continue_on_error: true
+    else:
+      - if:
+          - condition: template
+            value_template: "{{ scene_set }}"
+        then:
+          - action: scene.turn_on
+            target:
+              entity_id: "{{ scene_entity }}"
+            continue_on_error: true
+      - if:
+          - condition: template
+            value_template: "{{ room_scope and buttons | count > 0 }}"
+        then:
+          - action: input_button.press
+            target:
+              entity_id: "{{ buttons }}"
+            continue_on_error: true
+      - if:
+          - condition: template
+            value_template: "{{ (room_scope or not scene_set) and plain_on | count > 0 }}"
+        then:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ plain_on }}"
+            continue_on_error: true

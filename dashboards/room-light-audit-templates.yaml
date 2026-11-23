@@ -1,0 +1,53 @@
+# ---- BEGIN room light audit (source: ha-blueprints/dashboards/room-light-audit-templates.yaml) ----
+# Room tiles are areas (dashboards/room-light-toggle.yaml), so a light with
+# no area is on no tile, and a Hue bulb whose HA area differs from its Hue
+# room is on the wrong one. Both lists show on the Home dashboard Health tab.
+# Fix mismatches with maintenance/sync-hue-areas.py --apply; give area-less
+# lights a device area (or the Not a Room Light / Holiday label).
+# Registry edits are not state changes, hence the registry-event triggers.
+- trigger:
+    - trigger: homeassistant
+      event: start
+    - trigger: event
+      event_type: entity_registry_updated
+    - trigger: event
+      event_type: device_registry_updated
+    - trigger: time_pattern
+      minutes: /15
+  actions:
+    - variables:
+        no_area: >-
+            {% set skip = label_entities('not_a_room_light') + integration_entities('group') %}
+            {% set hol = label_devices('holiday') %}
+            {% set ns = namespace(out=[]) %}
+            {% for s in states.light
+               if area_id(s.entity_id) is none
+               and s.entity_id not in skip
+               and not s.attributes.get('is_hue_group', false)
+               and device_id(s.entity_id) not in hol %}
+              {% set ns.out = ns.out + [s.name ~ ' (' ~ s.entity_id ~ ')'] %}
+            {% endfor %}
+            {{ ns.out | sort }}
+        mismatch: >-
+            {% set ns = namespace(out=[]) %}
+            {% for g in states.light
+               if g.attributes.get('is_hue_group', false) and g.attributes.get('hue_type') == 'room' %}
+              {% for m in g.attributes.get('entity_id', []) if area_id(m) != area_id(g.entity_id) %}
+                {% set ns.out = ns.out + [state_attr(m, 'friendly_name') ~ ': HA ' ~ (area_name(m) or 'no area') ~ ', Hue ' ~ g.name] %}
+              {% endfor %}
+            {% endfor %}
+            {{ ns.out | sort }}
+  sensor:
+    - name: Lights Without Area
+      unique_id: lights_without_area
+      icon: mdi:lightbulb-question
+      state: "{{ no_area | count }}"
+      attributes:
+        lights: "{{ no_area }}"
+    - name: Hue Area Mismatches
+      unique_id: hue_area_mismatches
+      icon: mdi:map-marker-alert
+      state: "{{ mismatch | count }}"
+      attributes:
+        lights: "{{ mismatch }}"
+# ---- END room light audit ----
