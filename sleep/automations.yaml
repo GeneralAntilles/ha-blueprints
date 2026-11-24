@@ -43,16 +43,12 @@
                   continue_on_error: true
                   target:
                     entity_id: switch.master_bedroom_white_noise
-                - alias: Bedroom Hue lights off
-                  action: light.turn_off
+                - alias: Every bedroom light off (by area, overhead included)
+                  action: script.room_light_toggle
                   continue_on_error: true
-                  target:
-                    entity_id: light.bedroom
-                - alias: Bedroom overhead (HS-WX300) off
-                  action: light.turn_off
-                  continue_on_error: true
-                  target:
-                    entity_id: light.bedroom_dimmer
+                  data:
+                    area_target: bedroom
+                    action_mode: 'off'
                 - alias: Bug zapper off
                   action: switch.turn_off
                   continue_on_error: true
@@ -151,11 +147,12 @@
                   continue_on_error: true
                   target:
                     entity_id: switch.guest_bedroom_white_noise
-                - alias: Guest room lights off
-                  action: light.turn_off
+                - alias: Every guest room light off (by area, closet included)
+                  action: script.room_light_toggle
                   continue_on_error: true
-                  target:
-                    entity_id: light.guest_room
+                  data:
+                    area_target: guest_bedroom
+                    action_mode: 'off'
                 - alias: Guest room ALPSTUGA display off
                   action: switch.turn_off
                   continue_on_error: true
@@ -193,10 +190,10 @@
     when the run executes. Sleep, when the house is asleep and the tier is
     not yet applied (normal or sleep mode; also when Party ends with
     everyone asleep, or bedtime happened while the sensor was
-    unavailable): mode to sleep, every light off (light.home in one Hue
-    command; with House Sleep Override on and the guest room still awake,
-    everything in light.home except the guest room's lights), common
-    non-Hue lights, doors locked, HomePods stopped, Apple TVs off,
+    unavailable): mode to sleep, every light off by area, closets and
+    Outside included (light.home in one Hue command; with House Sleep
+    Override on and the guest room still awake, every area except the
+    guest room), doors locked, HomePods stopped, Apple TVs off,
     AirGradient display 0, office ALPSTUGA and kitchen display off,
     upstairs Ecobee to sleep. A manual run re-applies it. Back from Away
     with the master bedroom still flagged asleep: arriving home counts as
@@ -247,14 +244,12 @@
                 override: >-
                   {{ is_state('input_boolean.house_sleep_override', 'on') }}
                 waiting: "{{ states('sensor.house_asleep_waiting') }}"
-                lights_off: >-
-                  {% if override and 'Guest Bedroom' in waiting %}
-                    {{ state_attr('light.home', 'entity_id') | reject('in',
-                       state_attr('light.guest_room', 'entity_id') or [])
-                       | list }}
-                  {% else %}
-                    {{ ['light.home'] }}
-                  {% endif %}
+                guest_awake: "{{ override and 'Guest Bedroom' in waiting }}"
+                off_areas: >-
+                  {{ (floor_areas('main_floor') + floor_areas('2nd_floor') + ['outside'])
+                     | reject('in', ['guest_bedroom'] if guest_awake else []) | list }}
+                # light.home includes the guest room, so only without a guest up
+                off_extra: "{{ [] if guest_awake else ['light.home'] }}"
             - parallel:
                 - alias: House mode to sleep
                   action: input_select.select_option
@@ -263,26 +258,13 @@
                     entity_id: input_select.house_mode
                   data:
                     option: sleep
-                - alias: Hue lights off (all, or all but the guest room)
-                  action: light.turn_off
+                - alias: Every light off, closets and Outside included (all but the guest room if a guest is up)
+                  action: script.room_light_toggle
                   continue_on_error: true
-                  target:
-                    entity_id: "{{ lights_off }}"
-                - alias: Non-Hue common lights off (dimmers + Nanoleaf)
-                  action: script.common_light_off
-                  continue_on_error: true
-                - alias: Studio / stair dimmers off
-                  action: light.turn_off
-                  continue_on_error: true
-                  target:
-                    entity_id:
-                      - light.studio_dimmer
-                      - light.stair_dimmer
-                - alias: Studio bright lights off
-                  action: switch.turn_off
-                  continue_on_error: true
-                  target:
-                    entity_id: switch.studio_bright_lights
+                  data:
+                    area_target: "{{ off_areas }}"
+                    light_target: "{{ off_extra }}"
+                    action_mode: 'off'
                 - alias: Lock doors that aren't already locked
                   sequence:
                     - variables:

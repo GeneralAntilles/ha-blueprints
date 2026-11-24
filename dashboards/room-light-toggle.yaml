@@ -83,6 +83,21 @@ sequence:
       live_lights: >-
         {{ expand(base_lights + area_lights) | selectattr('state', 'in', ['on', 'off'])
            | map(attribute='entity_id') | unique | list }}
+      # One command per Hue group instead of one per bulb: biggest groups
+      # first, skipping groups and bulbs a chosen group already covers.
+      off_lights: >-
+        {% set ns = namespace(groups=[], pick=[], covered=[]) %}
+        {% for e in live_lights if is_state_attr(e, 'is_hue_group', true) %}
+        {% set ns.groups = ns.groups + [{'id': e, 'n': state_attr(e, 'entity_id') | default([], true) | count}] %}
+        {% endfor %}
+        {% for g in ns.groups | sort(attribute='n', reverse=true) %}
+        {% set m = state_attr(g.id, 'entity_id') | default([], true) | list %}
+        {% if g.n == 0 or m | reject('in', ns.covered) | list | count > 0 %}
+        {% set ns.pick = ns.pick + [g.id] %}{% set ns.covered = ns.covered + m %}
+        {% endif %}
+        {% endfor %}
+        {{ ns.pick + (live_lights | reject('in', ns.groups | map(attribute='id') | list)
+           | reject('in', ns.covered) | list) }}
       any_on: >-
         {{ expand(base_lights + area_lights) | selectattr('state', 'eq', 'on') | list | count > 0 }}
       mode_: "{{ action_mode | default('toggle', true) }}"
@@ -105,7 +120,7 @@ sequence:
     then:
       - action: light.turn_off
         target:
-          entity_id: "{{ live_lights }}"
+          entity_id: "{{ off_lights }}"
         continue_on_error: true
     else:
       - if:
