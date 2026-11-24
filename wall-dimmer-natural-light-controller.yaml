@@ -712,7 +712,10 @@ variables:
     {% else %} {{ [] }} {% endif %}
   # A real press on an Extra Button: a fresh event timestamp (not an
   # availability flap) whose event type is one we accept. input_button
-  # helpers carry no event type and always count
+  # helpers carry no event type. The state IS the press time, so it must
+  # match when the state changed: an integration reload or restart brings
+  # the last press back with its old timestamp, which is not a new press.
+  # Measured against last_changed, not now(), so queueing cannot age it
   aux_press: >-
     {{ trigger is defined
        and (trigger.id | default('')) in ['aux_on', 'aux_off']
@@ -720,6 +723,8 @@ variables:
        and trigger.to_state.state not in ['unknown', 'unavailable']
        and (trigger.from_state is none
             or trigger.from_state.state != trigger.to_state.state)
+       and (as_timestamp(trigger.to_state.last_changed, 0)
+            - as_timestamp(trigger.to_state.state, 0)) | abs < 2
        and (aux_types_list | length == 0
             or not trigger.entity_id.startswith('event.')
             or (trigger.to_state.attributes.event_type | default(''))

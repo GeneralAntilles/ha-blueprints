@@ -43,11 +43,14 @@
                   continue_on_error: true
                   target:
                     entity_id: switch.master_bedroom_white_noise
-                - alias: Every bedroom light off (by area, overhead included)
+                - alias: Every bedroom, closet and bathroom light off (by area)
                   action: script.room_light_toggle
                   continue_on_error: true
                   data:
-                    area_target: bedroom
+                    area_target:
+                      - bedroom
+                      - master_closet
+                      - master_bathroom
                     action_mode: 'off'
                 - alias: Bug zapper off
                   action: switch.turn_off
