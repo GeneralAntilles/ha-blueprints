@@ -7,6 +7,8 @@ rules:
     level: warning
   indentation:
     spaces: 2
+    # HA's own YAML mixes indented and flush lists; accept both.
+    indent-sequences: whatever
   comments:
     min-spaces-from-content: 1
   comments-indentation: {}

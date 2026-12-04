@@ -1,0 +1,7 @@
+# Install once with `pipx install pre-commit && pre-commit install`.
+repos:
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.35.1
+    hooks:
+      - id: yamllint
+        args: [-c, .yamllint]

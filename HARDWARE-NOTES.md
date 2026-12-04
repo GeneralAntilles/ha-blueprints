@@ -51,3 +51,17 @@ Device-specific quirks and their fixes, not obvious from the HA UI. One entry pe
 
 - Has two hardware modes; only **Action mode** sends tap/slide/flip/rotate through HA's ZHA quirk (Scene mode only sends shake + rotate). Switch modes by opening the lid and clicking LINK 5×.
 - If gestures "don't show up" in HA, check the mode before suspecting the integration.
+
+## AirGradient Open Air, PCB V4.2 (ESP8266 D1 Mini, ESPHome)
+
+- Official firmware tops out at 3.0.8 on this board. The ESPHome config (`/Volumes/config/esphome/airgradient-open-air.yaml`) is based on MallocArray's airgradient_esphome.
+- Pins: I2C SDA=GPIO4 (D2), SCL=GPIO5 (D1) for SHT3x + SGP41; PMS5003 on UART RX=GPIO13 (D7), TX=GPIO15 (D8) at 9600 baud; watchdog GPIO16 (D0); status LED GPIO2 (D4).
+- An I2C scan should show 0x44 (SHT) and 0x59 (SGP41). The first flash must be over USB; hold FLASH while plugging in if it won't take.
+
+## ESP32-S3 Bluetooth proxy (ESPHome)
+
+- ESP32-S3 needs the ESP-IDF framework. Config: `/Volumes/config/esphome/bluetooth-repeater.yaml`. First flash over USB (hold BOOT if needed), OTA after that.
+
+## Ecowitt weather station (webhooks)
+
+- Posts webhooks over plain HTTP only. Turning on `ssl_certificate` in HA's `http:` broke it (Jan 2026), so HA serves plain HTTP on 8123. For HTTPS in browsers, terminate TLS in a proxy add-on and keep 8123 plain for the station.
