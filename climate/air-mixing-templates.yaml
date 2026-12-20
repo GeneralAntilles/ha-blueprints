@@ -1,0 +1,43 @@
+# Air mixing (2026-11-19). Reference copy of the block appended to
+# /Volumes/config/templates.yaml between the "air mixing" markers.
+# Used by climate/air-mixing.yaml; decision in climate/air_mixing.jinja.
+
+# Stale air: Bedroom CO2 >= 1100 ppm, or any other room >= 1300, held 15 min.
+# Unavailable sensors are skipped (the Bedroom Aranet4 battery was at 3 %
+# on 2026-11-19); with no CO2 readings at all the sensor is unavailable.
+# Not the downstairs ecobee (removed 2026-12-07): its "CO2" is eCO2 worked
+# out from VOC, ~300 ppm over the Living Room AirGradient, and it doesn't
+# fall with the blower on, so it kept runs going.
+- binary_sensor:
+    - unique_id: air_mixing_co2_demand
+      name: Air Mixing CO2 Demand
+      icon: mdi:molecule-co2
+      state: >-
+        {% set bed = states('sensor.bedroom_co2_carbon_dioxide') %}
+        {% set rooms = ['sensor.airgradient_living_room_carbon_dioxide',
+                        'sensor.guest_bedroom_air_quality_monitor_carbon_dioxide',
+                        'sensor.office_air_quality_monitor_carbon_dioxide']
+             | map('states') | select('is_number') | map('float') | list %}
+        {{ (is_number(bed) and bed | float >= 1100) or (rooms and rooms | max >= 1300) }}
+      availability: >-
+        {{ ['sensor.bedroom_co2_carbon_dioxide',
+            'sensor.airgradient_living_room_carbon_dioxide',
+            'sensor.guest_bedroom_air_quality_monitor_carbon_dioxide',
+            'sensor.office_air_quality_monitor_carbon_dioxide']
+           | map('states') | select('is_number') | list | count > 0 }}
+      delay_on:
+        minutes: 15
+
+# Start/keep-running ladder for the Logic tab (logic-view/logic-trace-card.js).
+# Same macro as the automation. Recorder-excluded by sensor.*_trace.
+- sensor:
+    - unique_id: air_mixing_trace
+      name: Air Mixing Trace
+      icon: mdi:head-cog-outline
+      state: >-
+        {% from 'air_mixing.jinja' import live %}
+        {{ (live() | from_json).mode }}
+      attributes:
+        trace: >-
+          {% from 'air_mixing.jinja' import live %}
+          {{ live() | from_json }}

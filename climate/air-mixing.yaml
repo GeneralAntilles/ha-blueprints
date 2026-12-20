@@ -1,0 +1,322 @@
+# Air mixing (2026-11-19). Reference copy of an automation stored in
+# /Volumes/config/automations.yaml (pushed via /api/config/automation/config/<id>).
+# Decision: climate/air_mixing.jinja (custom_templates/). Demand + trace:
+# climate/air-mixing-templates.yaml.
+#
+# Runs the central blower (fan "on" on BOTH ecobees, which opens both zone
+# dampers and draws in air through the 6" fresh-air intake) when a room's
+# CO2 builds up, then puts both back on auto.
+#
+# Evidence (30 days of history to 2026-11-19, 5-min grid): the fan was never
+# on; Bedroom CO2 falls ~420 ppm/h with the blower on an upstairs-only call
+# (leaky damper), ~850 ppm/h on a downstairs call.
+# Upstairs-vs-downstairs spread excluding the Office is small (p90 2.2 °F);
+# the Office runs +3-4 °F from its own computers, which mixing can't remove -
+# so temperature is logged only. Reviewed by Codex (gpt-5.6-sol, xhigh).
+#
+# 2026-12-15: no clock limits any more (spec:
+# docs/superpowers/specs/2026-12-07-air-mixing-moisture-not-minutes.md). A run
+# lasts until CO2 clears. Moisture is rationed by measurement, and a run that
+# doesn't bring CO2 down ends with a 3-h hold. All of it is in the jinja,
+# which also builds every record this automation writes.
+#
+# Guards (all in the jinja): never during a heat/cool call (and back to auto
+# the moment one starts, so the blower stops with the compressor); 45 min
+# after the compressor stops (wet coil - re-evaporation; no wait after heat:
+# the coil stays dry and the furnace runs its own blower off-delay);
+# 45 min after every HA restart; the moisture check; 10 min between runs;
+# never when a fan is already set by hand.
+#
+# Shadow mode: input_boolean.air_mixing_enabled off -> the run record and
+# logbook show what it would do; the thermostats are not touched.
+# input_button.air_mixing_trial: one 30-min run now (live even in shadow
+# mode), still behind every equipment and moisture guard, ignoring CO2, the
+# rest and the hold.
+#
+# Ownership: only thermostats on fan "auto" are taken (both, or it doesn't
+# start); recorded BEFORE the command ("o": "u"/"d"). After 20 s both must
+# report "on", else the run goes straight to stopping. The first stop
+# decision writes "x", the reason "y", any hold and the moisture ration
+# BEFORE any fan command, so a retry or restart can't lose them. Stopping keeps
+# ownership and retries "auto" every minute until both report auto; after
+# 10 min it gives up with a notification. Any owned fan seen back on auto
+# mid-run = someone changed it: the other is put back and the run ends.
+# On HA start an active live run goes to stopping and a 45-min wet-coil wait
+# is set ("w"). The run also ends when air mixing is switched off (a trial
+# run finishes). An ecobee leaving "cooling" is stamped as "c" (wet coil),
+# backing up the power-detected compressor sensor.
+# Known gap: a power loss within ~15 min of a start can restore an older
+# run record (HA saves restore state every 15 min); the fans would then stay
+# on until someone notices. HomeKit offers no fan timer to bound it.
+#
+# input_text.air_mixing_run (<= 255 chars): see the air_mixing.jinja header.
+- id: climate_air_mixing
+  alias: 'Climate: Air Mixing'
+  description: >-
+    Runs both ecobee fans when CO2 builds up, until it clears, with wet-coil,
+    call and measured-moisture lockouts. Shadow mode unless
+    input_boolean.air_mixing_enabled.
+    Source: ha-blueprints/climate/air-mixing.yaml.
+  mode: queued
+  max: 10
+  triggers:
+    - trigger: time_pattern
+      minutes: /1
+      id: check
+    - trigger: state
+      entity_id: binary_sensor.air_mixing_co2_demand
+      to: 'on'
+      id: demand
+    - trigger: state
+      entity_id: input_boolean.air_mixing_enabled
+      id: check
+    - trigger: state
+      entity_id: input_button.air_mixing_trial
+      id: trial
+    - trigger: state
+      entity_id:
+        - binary_sensor.hvac_compressor_running
+        - binary_sensor.hvac_heat_call
+      to: 'on'
+      id: check
+    - trigger: state
+      entity_id:
+        - climate.studio_upstairs_thermostat
+        - climate.downstairs
+      attribute: fan_mode
+      id: check
+    - trigger: state
+      entity_id:
+        - climate.studio_upstairs_thermostat
+        - climate.downstairs
+      attribute: hvac_action
+      to: [cooling, heating]
+      id: check
+    - trigger: state
+      entity_id:
+        - climate.studio_upstairs_thermostat
+        - climate.downstairs
+      attribute: hvac_action
+      from: cooling
+      id: cool_end
+    - trigger: homeassistant
+      event: start
+      id: boot
+  variables:
+    climates:
+      u: climate.studio_upstairs_thermostat
+      d: climate.downstairs
+  actions:
+    - variables:
+        # Read + parse in ONE template (a raw JSON string variable would be
+        # auto-parsed into a dict by HA anyway).
+        run: >-
+          {% set r = states('input_text.air_mixing_run') %}
+          {{ (r | from_json) if r.startswith('{') else {} }}
+        now_ts: "{{ as_timestamp(now()) | int }}"
+        d: >-
+          {% from 'air_mixing.jinja' import run_decide %}
+          {{ run_decide() | from_json }}
+        owned_ids: >-
+          {% set ns = namespace(l=[]) %}
+          {% for k in run.o | default([]) if k in climates %}{% set ns.l = ns.l + [climates[k]] %}{% endfor %}
+          {{ ns.l }}
+        live_run: "{{ run.s is defined and not run.sh | default(0) }}"
+    - choose:
+        # ---------------- an ecobee stopped cooling: stamp the wet coil ----
+        - conditions: "{{ trigger.id == 'cool_end' }}"
+          sequence:
+            - action: input_text.set_value
+              target:
+                entity_id: input_text.air_mixing_run
+              data:
+                value: "{{ dict(run, c=now_ts) | to_json }}"
+
+        # ---------------- trial pressed but blocked: say why --------------
+        - conditions: "{{ trigger.id == 'trial' and not d.start }}"
+          sequence:
+            - action: persistent_notification.create
+              data:
+                notification_id: air_mixing_trial
+                title: Air mixing trial didn't start
+                message: >-
+                  {{ 'A run is already going.' if d.active else d.state ~ '.' }}
+                  Press again once that clears (the Logic tab's Air Mixing card shows each check).
+            - action: logbook.log
+              data:
+                name: Air Mixing
+                message: "trial blocked - {{ 'already running' if d.active else d.state }}"
+                entity_id: automation.climate_air_mixing
+
+        # ---------------- HA start: stop any live run, wet-coil wait -------
+        - conditions: "{{ trigger.id == 'boot' }}"
+          sequence:
+            - action: input_text.set_value
+              target:
+                entity_id: input_text.air_mixing_run
+              data:
+                value: "{{ d.rec_boot | to_json }}"
+            - if: "{{ run.s is defined }}"
+              then:
+                - action: logbook.log
+                  data:
+                    name: Air Mixing
+                    message: >-
+                      HA restarted mid-run{{ '' if live_run else ' (shadow)' }} -
+                      {{ 'putting the fans back on auto' if live_run else 'ended it' }}; 45-min wet-coil wait
+                    entity_id: automation.climate_air_mixing
+
+        # ---------------- start -------------------------------------------
+        - conditions: "{{ trigger.id in ['check', 'demand', 'trial'] and d.start }}"
+          sequence:
+            - variables:
+                live: "{{ d.rec_start.sh == 0 }}"
+                take_ids: "{{ [climates.u, climates.d] if live else [] }}"
+            # Record first, so a restart between the steps still stops cleanly.
+            - action: input_text.set_value
+              target:
+                entity_id: input_text.air_mixing_run
+              data:
+                value: "{{ d.rec_start | to_json }}"
+            # Read it back: no fan command unless the record (and so the way
+            # to stop) is really there.
+            - condition: template
+              value_template: >-
+                {% set r = states('input_text.air_mixing_run') %}
+                {% set cur = (r | from_json) if r.startswith('{') else {} %}
+                {{ cur.s | default(0) == d.rec_start.s and cur.o | default([]) == d.rec_start.o }}
+            - action: logbook.log
+              data:
+                name: Air Mixing
+                message: >-
+                  {{ 'started' if live else 'would start (shadow)' }}{{ ' a 30-min trial run' if d.trial else '' }} -
+                  Bedroom CO2 {{ states('sensor.bedroom_co2_carbon_dioxide') }} ppm ({{ d.worst }} highest),
+                  dew pt in {{ states('sensor.indoor_dew_point') }} / out {{ states('sensor.outdoor_dewpoint') }} °F
+                  ({{ ['', 'intake closed', 'outdoor drier', 'outdoor wetter: metered'][d.case] }})
+                entity_id: automation.climate_air_mixing
+            - if: "{{ live }}"
+              then:
+                - action: climate.set_fan_mode
+                  target:
+                    entity_id: "{{ take_ids }}"
+                  data:
+                    fan_mode: 'on'
+                  continue_on_error: true
+                - delay:
+                    seconds: 20
+                - variables:
+                    not_on: "{{ take_ids | reject('is_state_attr', 'fan_mode', 'on') | list }}"
+                - if: "{{ not_on | length > 0 }}"
+                  then:
+                    # One didn't take: go straight to stopping (the end branch
+                    # puts the other back on the next check), and say so.
+                    - action: input_text.set_value
+                      target:
+                        entity_id: input_text.air_mixing_run
+                      data:
+                        value: >-
+                          {% set r = states('input_text.air_mixing_run') %}
+                          {% set cur = (r | from_json) if r.startswith('{') else {} %}
+                          {{ dict(cur, x=as_timestamp(now()) | int) | to_json }}
+                    - action: persistent_notification.create
+                      data:
+                        notification_id: air_mixing_failed
+                        title: Air mixing couldn't turn a fan on
+                        message: >-
+                          {{ not_on | join(', ') }} didn't report fan "on" within 20 s; putting both back on auto.
+
+        # ---------------- running: keep the record up to date -------------
+        # Moisture anchor/peak, the 20-min CO2 window and the ration.
+        - conditions: "{{ trigger.id in ['check', 'demand'] and d.run_changed }}"
+          sequence:
+            - action: input_text.set_value
+              target:
+                entity_id: input_text.air_mixing_run
+              data:
+                value: "{{ d.rec_run | to_json }}"
+
+        # ---------------- end / stopping ----------------------------------
+        - conditions: "{{ trigger.id in ['check', 'demand'] and d.end }}"
+          sequence:
+            - variables:
+                to_auto: "{{ owned_ids | select('is_state_attr', 'fan_mode', 'on') | list if live_run else [] }}"
+                first_try: "{{ run.x | default(now_ts) | int }}"
+                why: "{{ run.y | default('stopping') if d.why_end == 'stopping' else d.why_end }}"
+            # First stop decision: latch x, the reason, any hold and the
+            # moisture ration before touching a fan.
+            - if: "{{ run.x is not defined }}"
+              then:
+                - action: input_text.set_value
+                  target:
+                    entity_id: input_text.air_mixing_run
+                  data:
+                    value: "{{ d.rec_stop | to_json }}"
+                - if: "{{ d.why_end in ['not_working', 'no_sensor'] }}"
+                  then:
+                    - action: persistent_notification.create
+                      data:
+                        notification_id: air_mixing_not_working
+                        title: Air mixing isn't bringing CO2 down
+                        message: >-
+                          {% if d.why_end == 'no_sensor' %}
+                            {{ (d.stale | join(', ')) or 'No CO2 sensor' }} stopped reporting.
+                          {% else %}
+                            CO2 fell only {{ d.rate | round(0) | int }} ppm/h over 20 min ({{ d.worst }} highest,
+                            Bedroom {{ states('sensor.bedroom_co2_carbon_dioxide') }} ppm).
+                          {% endif %}
+                          Fans back on auto; no more runs for 3 h. A window or door may help, or check the sensor.
+            - if: "{{ to_auto | length > 0 }}"
+              then:
+                - action: climate.set_fan_mode
+                  target:
+                    entity_id: "{{ to_auto }}"
+                  data:
+                    fan_mode: auto
+                  continue_on_error: true
+                - delay:
+                    seconds: 20
+            - variables:
+                # Unavailable counts as not confirmed: keep ownership, retry.
+                remaining: >-
+                  {{ (owned_ids | reject('is_state_attr', 'fan_mode', 'auto') | list) if live_run else [] }}
+                end_ts: "{{ as_timestamp(now()) | int }}"
+                idle_rec: "{{ dict(d.idle, e=end_ts) }}"
+            - choose:
+                - conditions: "{{ remaining | length == 0 }}"
+                  sequence:
+                    - action: input_text.set_value
+                      target:
+                        entity_id: input_text.air_mixing_run
+                      data:
+                        value: "{{ idle_rec | to_json }}"
+                    - action: logbook.log
+                      data:
+                        name: Air Mixing
+                        message: >-
+                          {# A fan-on from HomeKit makes an ecobee 'temp' hold. If the fan is back on auto
+                             and the hold is gone, a preset replaced it (e.g. House Sleep), not a fan tap. #}
+                          {% set presets = ['climate.upstairs_thermostat_ecobee', 'climate.downstairs_thermostat_ecobee']
+                               | map('state_attr', 'preset_mode') | select('string') | reject('eq', 'temp') | unique | list %}
+                          {{ 'ended' if live_run else 'would end (shadow)' }} after {{ ((end_ts - run.s) / 60) | round(0) | int }} min:
+                          {% if why == 'released' and presets %}thermostat switched to its {{ presets | join('/') }} preset (e.g. House Sleep){% else %}{{ {'stopping': 'fans back on auto', 'released': 'a fan was changed by hand',
+                              'disabled': 'air mixing switched off', 'call': 'heat/AC started',
+                              'trial_end': 'trial done', 'legacy': 'run from before the update',
+                              'humid': 'outdoor moisture limit', 'boot': 'HA restarted',
+                              'no_sensor': 'a CO2 sensor stopped reporting', 'not_working': 'CO2 not falling (3-h hold)',
+                              'cleared': 'CO2 back down'}.get(why, why) }}{% endif %} -
+                          Bedroom CO2 {{ states('sensor.bedroom_co2_carbon_dioxide') }} ppm
+                        entity_id: automation.climate_air_mixing
+                - conditions: "{{ end_ts - first_try > 600 }}"
+                  sequence:
+                    - action: input_text.set_value
+                      target:
+                        entity_id: input_text.air_mixing_run
+                      data:
+                        value: "{{ idle_rec | to_json }}"
+                    - action: persistent_notification.create
+                      data:
+                        notification_id: air_mixing_stuck
+                        title: Air mixing couldn't put a fan back on auto
+                        message: >-
+                          {{ remaining | join(', ') }} still not on fan "auto" after 10 min of retries.
+                          Set it on the thermostat.
