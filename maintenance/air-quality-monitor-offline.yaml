@@ -1,0 +1,86 @@
+- id: system_air_quality_monitor_offline
+  alias: 'System: Home - Air Quality Monitor Offline Alert'
+  description: 'Phone push + HA drawer entry when an IKEA ALPSTUGA air quality monitor (Office,
+    Guest Bedroom) has been offline for an hour, repeated at 09:00 daily until fixed. Pushes
+    only go out 08:00-22:00; the 09:00 reminder covers overnight dropouts. A follow-up push
+    says when a long outage ends. Both monitors fell off Thread on 2026-12-17 and stayed off
+    for two days until they were power-cycled. Added 2026-12-19.'
+  mode: queued
+  triggers:
+  - trigger: state
+    entity_id:
+    - sensor.office_air_quality_monitor_temperature
+    - sensor.guest_bedroom_air_quality_monitor_temperature
+    to:
+    - unavailable
+    - unknown
+    for: '01:00:00'
+    id: offline
+  - trigger: state
+    entity_id:
+    - sensor.office_air_quality_monitor_temperature
+    - sensor.guest_bedroom_air_quality_monitor_temperature
+    from:
+    - unavailable
+    - unknown
+    not_to:
+    - unavailable
+    - unknown
+    id: back
+  - trigger: time
+    at: 09:00:00
+    id: daily
+  conditions: []
+  actions:
+  - variables:
+      sensors:
+      - sensor.office_air_quality_monitor_temperature
+      - sensor.guest_bedroom_air_quality_monitor_temperature
+      offline: >-
+        {% set ns = namespace(names=[]) %}
+        {% for e in sensors if states(e) in ['unavailable', 'unknown'] %}
+          {% set ns.names = ns.names + [device_attr(e, 'name_by_user') or device_attr(e, 'name') or e] %}
+        {% endfor %}
+        {{ ns.names }}
+      trigger_id: "{{ trigger.id | default('manual') }}"
+      message: "{{ offline | join(' and ') }} dropped off the network. Unplug for 10 seconds, then plug back in."
+  - if:
+    - condition: template
+      value_template: >-
+        {{ trigger_id == 'back'
+           and (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() >= 3600 }}
+    - condition: time
+      after: '08:00:00'
+      before: '22:00:00'
+    then:
+    - action: notify.mobile_app_iphone_13_pro
+      data:
+        title: Air quality monitor back online
+        message: "{{ device_attr(trigger.entity_id, 'name_by_user') or device_attr(trigger.entity_id, 'name') or trigger.to_state.name }} is reporting again."
+        data:
+          group: air_quality_monitor
+  - if:
+    - condition: template
+      value_template: '{{ offline | count > 0 }}'
+    then:
+    - action: persistent_notification.create
+      data:
+        notification_id: air_quality_monitor_offline
+        title: Air quality monitor offline
+        message: '{{ message }}'
+    - condition: template
+      value_template: "{{ trigger_id != 'back' }}"
+    - condition: time
+      after: '08:00:00'
+      before: '22:00:00'
+    - action: notify.mobile_app_iphone_13_pro
+      data:
+        title: Air quality monitor offline
+        message: '{{ message }}'
+        data:
+          tag: air_quality_monitor_offline
+          group: air_quality_monitor
+    else:
+    - action: persistent_notification.dismiss
+      data:
+        notification_id: air_quality_monitor_offline
