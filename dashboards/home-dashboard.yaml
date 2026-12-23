@@ -35,6 +35,14 @@ views:
         show_state: true
         tap_action:
           action: toggle
+      # Holiday lights (holiday/README.md): on when the decorations go up,
+      # off when they come down. Gates every Christmas schedule.
+      - type: entity
+        entity: input_boolean.christmas_season
+        name: Christmas Season
+        show_state: true
+        tap_action:
+          action: toggle
       - type: entity
         entity: sensor.lights_on_2
         name: Lights On
@@ -758,6 +766,9 @@ views:
           - type: custom:logic-trace-card
             entity: sensor.kitchen_air_exhaust_trace
             title: Kitchen Air Exhaust
+          - type: custom:logic-trace-card
+            entity: sensor.air_mixing_trace
+            title: Air Mixing
           # Blueprint automations: the card reads the automation's own run
           # trace (evaluated variables + resolved inputs); no trace sensor.
           - type: custom:logic-trace-card
