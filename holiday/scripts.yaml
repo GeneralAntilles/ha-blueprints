@@ -1,0 +1,88 @@
+# Christmas lights: one script finds the decorations, the on/off wrappers
+# keep the old entity ids (Home app, dashboards, voice).
+#
+# Membership is by label, never a hard-coded list: every light/switch on a
+# device labelled Holiday is a decoration; devices also labelled Holiday
+# Indoor are the indoor set (tree), the rest are outdoor. Holiday devices
+# have no area on purpose, so room tiles, floor/house "all off" and the
+# sleep/away area sweeps never touch them (holiday/README.md).
+
+christmas_lights_set:
+  alias: Christmas Lights Set
+  icon: mdi:pine-tree
+  mode: parallel
+  max: 10
+  description: 'Turn holiday decorations on or off. Scope all, outdoor (Holiday
+    label without Holiday Indoor) or indoor (Holiday Indoor). Unreachable devices
+    are skipped. Source: ha-blueprints/holiday/scripts.yaml.'
+  fields:
+    scope:
+      name: Scope
+      default: all
+      required: false
+      selector:
+        select:
+          options:
+            - all
+            - outdoor
+            - indoor
+    action_mode:
+      name: Action
+      default: 'on'
+      required: true
+      selector:
+        select:
+          options:
+            - 'on'
+            - 'off'
+  sequence:
+    - variables:
+        targets: >-
+          {% set s = scope | default('all', true) %}
+          {% set indoor = label_devices('holiday_indoor') %}
+          {% set ns = namespace(out=[]) %}
+          {% for d in label_devices('holiday')
+             if s == 'all' or ((d in indoor) == (s == 'indoor')) %}
+            {% set ns.out = ns.out + (device_entities(d)
+                 | select('match', '(light|switch)[.]') | list) %}
+          {% endfor %}
+          {{ ns.out | select('is_state', ['on', 'off']) | unique | list }}
+    - if:
+        - condition: template
+          value_template: '{{ targets | count > 0 }}'
+      then:
+        - if:
+            - condition: template
+              value_template: "{{ action_mode == 'off' }}"
+          then:
+            - action: homeassistant.turn_off
+              target:
+                entity_id: '{{ targets }}'
+              continue_on_error: true
+          else:
+            - action: homeassistant.turn_on
+              target:
+                entity_id: '{{ targets }}'
+              continue_on_error: true
+
+christmas_lights_on:
+  alias: Christmas Lights On
+  icon: mdi:pine-tree-variant
+  mode: single
+  description: Every holiday decoration on (indoor and outdoor).
+  sequence:
+    - action: script.christmas_lights_set
+      data:
+        scope: all
+        action_mode: 'on'
+
+christmas_lights_off:
+  alias: Christmas Lights Off
+  icon: mdi:pine-tree-variant-outline
+  mode: single
+  description: Every holiday decoration off (indoor and outdoor).
+  sequence:
+    - action: script.christmas_lights_set
+      data:
+        scope: all
+        action_mode: 'off'

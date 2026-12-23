@@ -1,0 +1,165 @@
+- id: holiday_christmas_lights
+  alias: 'Holiday: Christmas Lights'
+  description: 'Christmas decorations, gated by input_boolean.christmas_season (flip
+    it when they go up and come down). Outdoor: on at sunset -20 min, off at 01:00.
+    Indoor (Holiday Indoor label, the tree): on when the house wakes up (the house
+    sleep tier lifting, i.e. the wake-up routines); off at bedtime is done by the
+    house sleep tier (Mode: House - Sleep/Wake), so every bedtime press, repeats
+    included, catches it. Backup: if nobody ran a wake-up today (sleep tier still
+    on from last night), indoor comes on at sunset -20 min. Away: indoor off at 01:00 since nobody runs sleep. Dec
+    24 and 25: the 01:00 outdoor off is skipped (outdoor on around the clock from
+    sunset Dec 23 to 01:00 Dec 26). Season on, HA start and back from Away converge:
+    outdoor to what the clock says, indoor on unless the house is asleep or away;
+    season off turns everything off. Otherwise
+    edge-triggered, so a manual change in between is left alone. Source: ha-blueprints/holiday/automations.yaml.'
+  mode: queued
+  triggers:
+    - trigger: sun
+      event: sunset
+      offset: '-00:20:00'
+      id: evening
+    - trigger: time
+      at: '01:00:00'
+      id: late
+    - trigger: state
+      entity_id: input_boolean.house_sleep_applied
+      from: 'on'
+      to: 'off'
+      id: wake
+    - trigger: state
+      entity_id: input_boolean.christmas_season
+      from: 'off'
+      to: 'on'
+      id: converge
+    - trigger: state
+      entity_id: input_boolean.christmas_season
+      from: 'on'
+      to: 'off'
+      id: season_off
+    - trigger: state
+      entity_id: input_select.house_mode
+      from: away
+      to: normal
+      id: converge
+    - trigger: homeassistant
+      event: start
+      id: start
+  conditions:
+    - condition: or
+      conditions:
+        - condition: state
+          entity_id: input_boolean.christmas_season
+          state: 'on'
+        - condition: trigger
+          id: season_off
+  actions:
+    - if:
+        - condition: trigger
+          id: start
+      then:
+        - alias: Let Z-Wave come up before converging
+          delay: '00:02:00'
+        - condition: state
+          entity_id: input_boolean.christmas_season
+          state: 'on'
+    - variables:
+        christmas_days: '{{ now().month == 12 and now().day in [24, 25] }}'
+        away: "{{ is_state('input_select.house_mode', 'away') }}"
+        # Inside the lights-on window: Dec 24/25, before 01:00, or an
+        # afternoon past sunset -20 min. After sunset next_setting is already
+        # tomorrow's, so below_horizon covers sunset to midnight.
+        window: >-
+          {% set ns = state_attr('sun.sun', 'next_setting') %}
+          {{ christmas_days
+             or now().hour < 1
+             or (now().hour >= 12
+                 and (is_state('sun.sun', 'below_horizon')
+                      or (ns is not none
+                          and now() >= as_datetime(ns) - timedelta(minutes=20)))) }}
+    - choose:
+        - alias: Season over - everything off
+          conditions:
+            - condition: trigger
+              id: season_off
+          sequence:
+            - action: script.christmas_lights_set
+              data:
+                scope: all
+                action_mode: 'off'
+
+        - alias: Evening - outdoor on; indoor too if nobody ran a wake-up today
+          conditions:
+            - condition: trigger
+              id: evening
+          sequence:
+            - variables:
+                # Sleep tier still applied from last night (applied before
+                # noon) = a missed wake-up, so the tree comes on anyway. An
+                # early bedtime this afternoon keeps it dark.
+                missed_wake: >-
+                  {{ is_state('input_boolean.house_sleep_applied', 'on')
+                     and states.input_boolean.house_sleep_applied.last_changed
+                         < today_at('12:00') }}
+            - action: script.christmas_lights_set
+              data:
+                scope: "{{ 'all' if missed_wake else 'outdoor' }}"
+                action_mode: 'on'
+
+        - alias: 01:00 - outdoor off (not Dec 24/25); indoor off too while away
+          conditions:
+            - condition: trigger
+              id: late
+          sequence:
+            - if:
+                - condition: template
+                  value_template: '{{ not christmas_days }}'
+              then:
+                - action: script.christmas_lights_set
+                  data:
+                    scope: outdoor
+                    action_mode: 'off'
+            - if:
+                - condition: template
+                  value_template: '{{ away }}'
+              then:
+                - action: script.christmas_lights_set
+                  data:
+                    scope: indoor
+                    action_mode: 'off'
+
+        - alias: House awake - indoor on
+          conditions:
+            - condition: trigger
+              id: wake
+          sequence:
+            - alias: Still awake now (a queued run must not undo a bedtime since)
+              condition: template
+              value_template: >-
+                {{ is_state('input_boolean.house_sleep_applied', 'off')
+                   and not is_state('binary_sensor.house_asleep', 'on') }}
+            - action: script.christmas_lights_set
+              data:
+                scope: indoor
+                action_mode: 'on'
+
+        - alias: Season on, HA start, back from Away - match the clock
+          conditions:
+            - condition: trigger
+              id:
+                - converge
+                - start
+          sequence:
+            - action: script.christmas_lights_set
+              data:
+                scope: outdoor
+                action_mode: "{{ 'on' if window else 'off' }}"
+            - alias: Re-read sleep now; bedtime in progress counts as asleep
+              variables:
+                indoor_off: >-
+                  {{ is_state('input_boolean.house_sleep_applied', 'on')
+                     or is_state('binary_sensor.house_asleep', 'on')
+                     or is_state('input_select.house_mode', 'away') }}
+            - action: script.christmas_lights_set
+              data:
+                scope: indoor
+                action_mode: "{{ 'off' if indoor_off else 'on' }}"
