@@ -15,6 +15,7 @@ Device-specific quirks and their fixes, not obvious from the HA UI. One entry pe
 - A dead-looking node (statistics show `commands_rx` climbing — the controller hears its reports — while `commands_tx` stays frozen, every send timing out; it flaps alive-on-own-report → dead-on-first-command) **looks like a defective unit but usually isn't.**
 - Confirmed 2026-08-31 with two units from the same batch plus a controller swap: the real cause was a 500-series (Gen5) stick unable to reach that room. An 800-series controller (ZWA-2) plus an air-gap power cycle brought the same node fully alive in ~30s.
 - Don't condemn the switch from statistics alone — try a controller/radio change or an air-gap power cycle first.
+- Paddle taps only reach HA (the `event.*_scene_00x` entities) with **p10 Scene Control = 1**. The factory default is 0, so set it on every unit that needs taps. Both bath fans are at 1 now (downstairs node 102 only since 2026-12-07); all their other settings match.
 
 ## Zooz ZEN30 / ZEN77 in-wall dimmers (Z-Wave)
 
@@ -65,3 +66,15 @@ Device-specific quirks and their fixes, not obvious from the HA UI. One entry pe
 ## Ecowitt weather station (webhooks)
 
 - Posts webhooks over plain HTTP only. Turning on `ssl_certificate` in HA's `http:` broke it (Jan 2026), so HA serves plain HTTP on 8123. For HTTPS in browsers, terminate TLS in a proxy add-on and keep 8123 plain for the station.
+
+## Dell monitors, master bedroom (GE 12719 plug, `switch.bedroom_monitors`)
+
+- Their power LEDs flash in standby, so the GE Z-Wave plug cuts power at bedroom sleep and restores it at wake (`mode_master_bedroom_sleep_wake`).
+
+## Govee H6004 RGBWW bulb (Matter, fw 29.0)
+
+- **Color temperature slider runs 15–6535 K** instead of the 2700–6500 K on the box. The bulb reports the Matter "anything goes" range: physical min 0 mireds, max 65279 (0xFEFF). HA swaps the 0 for its default 6535 K and trusts the 65279, which works out to about 15 K. It also reports a current color temp of 0 mireds.
+  - **Fix (display only):** `homeassistant: customize:` in configuration.yaml sets `min_color_temp_kelvin: 2700` and `max_color_temp_kelvin: 6500` on the light. That fixes the slider, HomeKit and anything else that reads the attributes. Adaptive Lighting clamps to these attributes too, so it never asks for less than 2700 K. HA's own light.turn_on still clamps to the bulb's reported 15–6535 K, so a 2000 K request reaches the bulb as 2000 K. Add an entry per bulb (one YAML anchor, `*govee_h6004_range`) (and update it when you rename the entity), then `reload_core_config` + `homeassistant.update_entity`. Real fix belongs upstream: treat 65279 like 0 in HA's Matter light. Tracked in home-assistant/core#197423 (H7025/H6076, same values). An earlier PR to clamp to 2000–6535 K went stale and closed (#152791).
+- **Reported color temp starts empty** (current mireds 0, HA shows `color_temp_kelvin: None`) until HA sets one; after that it reads back (2702 K for 2700).
+- **Turning on from off with a level lights at ~1%.** Same bug as the IKEA KAJPLATS: the bulb takes `moveToLevelWithOnOff` while off, answers Success, reports the level (e.g. 143) and sits at about 1%. Re-sending the same level does nothing (it thinks it's there); a different level works. Fix, same as Stairs: Adaptive Lighting "Guest Room" has intercept off (HA sends a plain on, AL sets color and level after), and the band automation writes each bulb's On Level (`number.guest_*_on_level`) so the plain on lands at the time-of-day level. Matter server log ('Invoke »' lines) shows what was really sent.
+- **Guest room (Guest Floor 1–3, Guest Tall Lamp):** no Hue bridge, so the room's Hue dimmer runs through HA (`lighting/automations.yaml`) and Adaptive Lighting "Guest Room" follows the Hue Natural Light schedule via the band automation.
