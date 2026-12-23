@@ -5,7 +5,10 @@
 # A labelled sensor is stale when its last_reported (last time HA wrote its
 # state, changed or not) is older than its tier. unavailable/unknown sensors
 # are left to the Health tab's unavailable list. `devices` groups items so a
-# dead weather station reads as one line, not twelve.
+# dead weather station reads as one line, not twelve. `over_h` is how far past
+# its tier a sensor is; the daily digest waits for 2 h of it so a sensor that
+# sat flat a little longer than usual overnight doesn't notify (the Health tab
+# still lists it straight away).
 - trigger:
     - trigger: time_pattern
       minutes: /5
@@ -26,7 +29,8 @@
                   {% set dev = device_id(e) %}
                   {% set ns.l = ns.l + [{'entity': e, 'name': s.name,
                        'device': (device_attr(dev, 'name_by_user') or device_attr(dev, 'name')) if dev else s.name,
-                       'age_h': (age / 3600) | round(1), 'tier': t[0][6:]}] %}
+                       'age_h': (age / 3600) | round(1), 'tier': t[0][6:],
+                       'over_h': ((age - t[1]) / 3600) | round(1)}] %}
                 {% endif %}
               {% endif %}
             {% endfor %}
@@ -43,8 +47,9 @@
         devices: >-
           {% set ns = namespace(d={}) %}
           {% for i in items %}
-            {% set cur = ns.d.get(i.device, {'count': 0, 'age_h': 0}) %}
+            {% set cur = ns.d.get(i.device, {'count': 0, 'age_h': 0, 'over_h': 0}) %}
             {% set ns.d = dict(ns.d, **{i.device: {'count': cur.count + 1,
-                 'age_h': [cur.age_h, i.age_h] | max}}) %}
+                 'age_h': [cur.age_h, i.age_h] | max,
+                 'over_h': [cur.over_h, i.over_h] | max}}) %}
           {% endfor %}
           {{ ns.d }}

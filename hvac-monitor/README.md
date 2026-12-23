@@ -14,8 +14,10 @@ Built 2026-09-27. Plan, measured facts and review history:
   no-start / no-restart / single mid-call stop / weak heat response are sent immediately in the
   daytime or held for 07:00 (released early if the house passes 80 °F or drops under 60 °F).
 - **Staleness** (`staleness-calibrate.py` + `staleness-templates.yaml`): per-sensor tier labels
-  from 1.5 × the longest gap between changes; `sensor.stale_sensors` lists sensors whose
-  `last_reported` is older than their tier, grouped by device.
+  from 2 × the longest gap between real value changes over 30 days; `sensor.stale_sensors` lists
+  sensors whose `last_reported` is older than their tier, grouped by device. Sensors with too few
+  changes to calibrate, gaps too long for the 72 h tier, and battery levels get no label and are
+  not watched. The digest only lists a device once it is 2 h past its tier (`over_h`).
 - **Digest** (`house_health_daily_digest`, 08:00): quiet sensors, yesterday's HVAC incidents, heavy
   short cycling (> 60 starts), filter age vs `input_number.hvac_filter_life_days`. and the 12x12x1
   MERV 12 fresh-air intake filter (6" wall ventilator) once `sensor.fresh_air_intake_filter_life_used`
