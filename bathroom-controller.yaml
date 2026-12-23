@@ -10,6 +10,12 @@ blueprint:
     of fixed clock times.
 
 
+    Sitting still (optional): lights can dim for a while before turning off,
+    so motion brings them back before anyone is left in the dark, and
+    turning the fan on at the switch keeps the lights on longer, until the
+    fan turns off.
+
+
     Requires HA 2024.10+ (modern trigger/action schema). Every device class is
     optional — leave inputs empty to disable a subsystem. Each configured
     subsystem needs its tracking helper (input_boolean, created manually, with
@@ -96,6 +102,78 @@ blueprint:
             entity:
               filter:
                 - domain: scene
+        light_dim_seconds:
+          name: Dim Before Off
+          description: >-
+            When the light timeout runs out, dim the lights for this many
+            seconds before turning them off. Motion during the dim brings
+            them back. 0 turns them straight off. Needs the Dim Deadline
+            Helper. Without a Turn-On Scene, lights then turn on at full
+            brightness (a bulb would otherwise remember the dim level).
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 300
+              unit_of_measurement: seconds
+        light_dim_pct:
+          name: Dim Level
+          description: >-
+            Brightness during the dim, as a percentage of the brightness
+            the lights had.
+          default: 30
+          selector:
+            number:
+              min: 10
+              max: 90
+              unit_of_measurement: "%"
+        light_dim_helper:
+          name: Dim Deadline Helper
+          description: >-
+            input_datetime (date AND time) that remembers the lights are
+            dimmed and when they turn off. Required for Dim Before Off -
+            without it the lights turn straight off.
+          default: "00:00:00"
+          selector:
+            entity:
+              filter:
+                - domain: input_datetime
+        light_timeout_fan:
+          name: Light Timeout While Fan Pressed
+          description: >-
+            While someone has turned the fan on at the switch, keep the
+            lights on at least this long after the last motion, day and
+            night (someone sitting still on the toilet doesn't trip a
+            motion sensor). Ends when the fan turns off. 0 turns this off.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 3600
+              unit_of_measurement: seconds
+        fan_press_events:
+          name: Fan Press Events (optional)
+          description: >-
+            Event entities a person's press on the fan switch sends (e.g.
+            the fan paddle's Z-Wave "Scene 001" event entity). When set,
+            the fan only counts as pressed if one of these fired while the
+            fan was on (or as it turned on), so another automation running
+            the fan doesn't keep the lights on. Empty: any fan this automation didn't start
+            counts.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: event
+        fan_press_event_types:
+          name: Fan Press Event Types
+          description: >-
+            Comma-separated event_type values that count as a press (empty
+            = every event). Z-Wave Central Scene single tap is KeyPressed.
+          default: KeyPressed
+          selector:
+            text:
     humidity_fan:
       name: Humidity & Fan
       icon: mdi:fan
@@ -538,6 +616,7 @@ trigger_variables:
   tv_night_end: !input night_end
   tv_tod_entities: !input time_of_day_entity
   tv_night_states: !input night_states
+  tv_light_timeout_fan: !input light_timeout_fan
 
 triggers:
   # ------------------------------------------------------------------
@@ -557,11 +636,14 @@ triggers:
       - unknown
     to: "on"
     id: motion_on
-  # Single motion-clear trigger; the day/night timeout is chosen by template
-  # at the moment motion clears (a dual-trigger design misses at the
-  # day/night boundary; residual boundary cases heal via the watchdog).
-  # Night = the time-of-day sensor's state when one is set, else the clock
-  # window.
+  # Light-clear triggers, two stages. Dim stage at the day/night timeout
+  # (motion_clear) - chosen by template at the moment motion clears (a
+  # dual-trigger design misses at the day/night boundary; residual boundary
+  # cases heal via the watchdog) - and at the fan-press timeout
+  # (motion_clear_fan). Handlers re-check idle time against the live
+  # effective timeout, so the trigger that doesn't apply this time is a
+  # no-op. The dimmed lights turn off at the dim deadline (light_dim_due). Night = the time-of-day
+  # sensor's state when one is set, else the clock window.
   - trigger: state
     entity_id: !input motion_sensors
     from: "on"
@@ -572,23 +654,35 @@ triggers:
         {% set tods = [tv_tod_entities] if tv_tod_entities is string
            else tv_tod_entities %}
         {% set tods = tods | reject('eq', '') | list %}
+        {% set night = tv_light_timeout_night | int %}
+        {% set day = tv_light_timeout | int %}
         {% if tods | length > 0 %}
-          {{ tv_light_timeout_night
-             if states(tods[0]) in
-                (tv_night_states.split(',') | map('trim') | list)
-             else tv_light_timeout }}
+          {% set t = night if states(tods[0]) in
+             (tv_night_states.split(',') | map('trim') | list) else day %}
         {% elif tv_night_start == tv_night_end %}
-          {{ tv_light_timeout }}
+          {% set t = day %}
         {% elif tv_night_start < tv_night_end %}
-          {{ tv_light_timeout_night
-             if (tv_night_start <= nowt and nowt < tv_night_end)
-             else tv_light_timeout }}
+          {% set t = night if (tv_night_start <= nowt
+             and nowt < tv_night_end) else day %}
         {% else %}
-          {{ tv_light_timeout_night
-             if (nowt >= tv_night_start or nowt < tv_night_end)
-             else tv_light_timeout }}
+          {% set t = night if (nowt >= tv_night_start
+             or nowt < tv_night_end) else day %}
         {% endif %}
+        {{ t }}
     id: motion_clear
+  - trigger: state
+    entity_id: !input motion_sensors
+    from: "on"
+    to: "off"
+    for:
+      seconds: !input light_timeout_fan
+    enabled: "{{ tv_light_timeout_fan | int(0) > 0 }}"
+    id: motion_clear_fan
+  # Dim deadline: the dimmed lights' turn-off time. With no helper the
+  # "00:00:00" default makes this a daily no-op (guarded in the branch).
+  - trigger: time
+    at: !input light_dim_helper
+    id: light_dim_due
   - trigger: state
     entity_id: !input motion_sensors
     from: "on"
@@ -766,6 +860,12 @@ variables:
   light_auto_flag: !input light_auto_flag
   light_timeout: !input light_timeout
   light_timeout_night: !input light_timeout_night
+  light_dim_seconds: !input light_dim_seconds
+  light_dim_pct: !input light_dim_pct
+  light_dim_helper: !input light_dim_helper
+  light_timeout_fan: !input light_timeout_fan
+  fan_press_events: !input fan_press_events
+  fan_press_event_types: !input fan_press_event_types
   night_brightness_pct: !input night_brightness_pct
   scene_entity: !input scene_entity
   time_of_day_entities: !input time_of_day_entity
@@ -816,21 +916,20 @@ variables:
     {{ tods[0] if tods | length > 0 else '' }}
   night_states_list: >-
     {{ night_states.split(',') | map('trim') | list }}
-  is_night: >-
-    {% set nowt = now().strftime('%H:%M:%S') %}
-    {% if tod_entity != '' %}
-      {{ states(tod_entity) in night_states_list }}
-    {% elif night_start == night_end %} false
-    {% elif night_start < night_end %}
-      {{ night_start <= nowt and nowt < night_end }}
-    {% else %}
-      {{ nowt >= night_start or nowt < night_end }}
-    {% endif %}
-  applicable_light_timeout: >-
-    {{ (light_timeout_night if is_night else light_timeout) | int }}
+  fan_press_types_list: >-
+    {{ fan_press_event_types.split(',') | map('trim')
+       | reject('eq', '') | list }}
   is_motion_active: >-
     {{ expand(motion_sensors) | selectattr('state', 'eq', 'on')
        | list | count > 0 }}
+  # Dim latch: the helper holds the dimmed lights' turn-off time. Dimmed =
+  # that time is still ahead (live_dimmed, in actions); restore, light-off
+  # and the off itself set it to now to clear it.
+  dim_enabled: >-
+    {{ light_dim_seconds | int > 0
+       and light_dim_helper.startswith('input_datetime.')
+       and state_attr(light_dim_helper, 'has_date') == true
+       and state_attr(light_dim_helper, 'has_time') == true }}
   # No sensors (or all dropped by expand) => a huge idle value, so
   # "idle < grace" reads NOT occupied and "idle >= timeout" reads elapsed.
   # An empty list must never read as recent occupancy.
@@ -974,6 +1073,194 @@ variables:
     {% else %} false {% endif %}
 
 actions:
+  # Live facts for the light paths. Top-level variables are rendered when
+  # the trigger fires, before the run waits its turn in the queue; these
+  # are rendered when it actually runs, so a queued dim/off/restore sees
+  # motion and the dim latch as they are now.
+  - variables:
+      live_motion_active: >-
+        {{ expand(motion_sensors) | selectattr('state', 'eq', 'on')
+           | list | count > 0 }}
+      live_idle_seconds: >-
+        {% set ms = expand(motion_sensors) | list %}
+        {% if ms | length == 0 %} 999999999
+        {% elif live_motion_active %} 0
+        {% else %}
+          {{ (as_timestamp(now()) - (ms | map(attribute='last_changed')
+             | map('as_timestamp') | max)) | int }}
+        {% endif %}
+      live_any_light_on: >-
+        {{ expand(light_entities) | selectattr('state', 'eq', 'on')
+           | list | count > 0 }}
+      # Every configured light present AND off - expand() drops entities
+      # not loaded yet (startup), which must not read as "off"
+      live_all_lights_off: >-
+        {% set ls = expand(light_entities) | list %}
+        {{ ls | count >= light_entities | count
+           and ls | rejectattr('state', 'eq', 'off') | list | count == 0 }}
+      # Dim latch: armed = the helper holds a real deadline; cleared = the
+      # 2000-01-01 sentinel. It stays armed past the deadline second until
+      # the off, a restore or a light-off clears it, so a run queued around
+      # the deadline still knows the lights are dimmed. The timestamp
+      # attribute avoids parsing the zone-less display string.
+      live_dim_deadline_ts: >-
+        {% set ts = state_attr(light_dim_helper, 'timestamp')
+           if dim_enabled else none %}
+        {{ ts if ts is number else none }}
+      # Armed only for a value this automation could have written: at most
+      # one dim time ahead, at most 20 min overdue (a missed deadline is
+      # still within reach of the 15-min watchdog). A new helper's default
+      # (today 00:00) or any hand-set value reads as not armed.
+      live_dimmed: >-
+        {{ live_dim_deadline_ts is not none
+           and live_dim_deadline_ts >= as_timestamp(now()) - 1200
+           and live_dim_deadline_ts <= as_timestamp(now())
+              + light_dim_seconds | int + 5 }}
+      live_dim_due: >-
+        {{ live_dimmed
+           and as_timestamp(now()) >= live_dim_deadline_ts - 2 }}
+      # Night and the day/night timeout at execution time too
+      is_night: >-
+        {% set nowt = now().strftime('%H:%M:%S') %}
+        {% if tod_entity != '' %}
+          {{ states(tod_entity) in night_states_list }}
+        {% elif night_start == night_end %} false
+        {% elif night_start < night_end %}
+          {{ night_start <= nowt and nowt < night_end }}
+        {% else %}
+          {{ nowt >= night_start or nowt < night_end }}
+        {% endif %}
+      applicable_light_timeout: >-
+        {{ (light_timeout_night if is_night else light_timeout) | int }}
+      live_shower_hold: >-
+        {{ shower_active_flag != ''
+           and is_state(shower_active_flag, 'on') }}
+      # A person pressed the fan: it's on, this automation didn't start it,
+      # and (when press events are set) the latest matching press is stamped
+      # no earlier than 10 s before the fan's last on - i.e. during this
+      # on-period. Another automation running the fan, and press timestamps
+      # replayed after a restart (older than the on), don't count; a re-tap
+      # while on still does. A non-matching event type stamped later (a hold)
+      # ends it early - the dim still warns.
+      fan_pressed: >-
+        {% set ns = namespace(p=false) %}
+        {% if light_timeout_fan | int > 0
+              and not (fan_auto_flag != '' and is_state(fan_auto_flag, 'on')) %}
+          {% set presses = expand(fan_press_events) | list %}
+          {% for f in expand(fan_entities) | selectattr('state', 'eq', 'on') %}
+            {% if fan_press_events | length == 0 %}
+              {% set ns.p = true %}
+            {% else %}
+              {% for e in presses %}
+                {% set ts = as_timestamp(e.state, none) %}
+                {% if ts is not none
+                      and (fan_press_types_list | length == 0
+                           or e.attributes.event_type in fan_press_types_list)
+                      and ts >= as_timestamp(f.last_changed) - 10 %}
+                  {% set ns.p = true %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+        {{ ns.p }}
+      effective_light_timeout: >-
+        {{ [applicable_light_timeout, light_timeout_fan | int] | max
+           if fan_pressed else applicable_light_timeout }}
+      live_lights_owned: >-
+        {{ lights_configured and light_auto_flag != ''
+           and is_state(light_auto_flag, 'on') }}
+      # Idle lights, timeout reached, nothing dimmed yet: dim (or off when
+      # no dim is configured). Shared by motion clear, the shower releases
+      # and the watchdog.
+      lights_idle_due: >-
+        {{ live_lights_owned and live_any_light_on
+           and not live_motion_active and not live_dimmed
+           and live_idle_seconds >= effective_light_timeout | int }}
+      # Dimmable light currently on - without one a dim warns nobody, so
+      # the idle path turns off directly
+      live_dimmable_on: >-
+        {{ expand(light_domain_entities) | selectattr('state', 'eq', 'on')
+           | rejectattr('attributes.supported_color_modes', 'undefined')
+           | rejectattr('attributes.supported_color_modes', 'eq', ['onoff'])
+           | map(attribute='entity_id') | list }}
+      live_can_dim: >-
+        {{ dim_enabled and live_dimmable_on | count > 0 }}
+      # At the deadline, someone is evidently still there: motion, a
+      # shower hold, or a fan press whose longer timeout hasn't run out -
+      # bring the lights back instead of turning them off (the clear
+      # triggers, the shower release or the watchdog dim again later)
+      dim_due_keep: >-
+        {{ live_dim_due and live_lights_owned and live_any_light_on
+           and (live_motion_active or live_shower_hold
+                or (fan_pressed
+                    and live_idle_seconds < effective_light_timeout | int))
+        }}
+      dim_overdue: >-
+        {{ live_dim_due
+           and as_timestamp(now()) > live_dim_deadline_ts + 60 }}
+      # Bring dimmed lights back: motion, the deadline finding someone
+      # there, or the watchdog finding a missed deadline with someone there
+      dim_restore_now: >-
+        {{ live_dimmed and live_lights_owned and live_any_light_on
+           and (trigger.id == 'motion_on'
+                or (trigger.id == 'light_dim_due' and dim_due_keep)
+                or (trigger.id == 'reconcile' and dim_overdue
+                    and dim_due_keep)) }}
+  # ================================================================
+  # DIM RESTORE (shared): clear the latch, then undo the dim the same
+  # way the lights first came on. The live_* snapshot above still reads
+  # "dimmed", which keeps the off paths below from acting this run.
+  # ================================================================
+  - if:
+      - condition: template
+        value_template: "{{ dim_restore_now }}"
+    then:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: "{{ light_dim_helper }}"
+        data:
+          datetime: "2000-01-01 00:00:00"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ is_night and night_brightness_pct | int > 0
+                 and light_domain_entities | length > 0 }}
+        then:
+          - action: light.turn_on
+            continue_on_error: true
+            target:
+              entity_id: "{{ light_domain_entities }}"
+            data:
+              brightness_pct: "{{ night_brightness_pct | int }}"
+        else:
+          - if:
+              - condition: template
+                value_template: "{{ scene_entity != '' }}"
+            then:
+              - action: scene.turn_on
+                continue_on_error: true
+                target:
+                  entity_id: "{{ scene_entity }}"
+            else:
+              # Plain turn-on keeps a dimmed light dimmed: undo the dim by
+              # brightness
+              - repeat:
+                  for_each: >-
+                    {{ expand(light_domain_entities)
+                       | selectattr('state', 'eq', 'on')
+                       | map(attribute='entity_id') | list }}
+                  sequence:
+                    - action: light.turn_on
+                      continue_on_error: true
+                      target:
+                        entity_id: "{{ repeat.item }}"
+                      data:
+                        brightness: >-
+                          {{ [255, ((state_attr(repeat.item, 'brightness')
+                             | int(255)) * 100 / light_dim_pct | int)
+                             | round(0) | int] | min }}
+                        transition: 1
   - choose:
       # ==============================================================
       # RECONCILE (ha_start + every 15 min): idempotent, off-only. Heals
@@ -999,7 +1286,7 @@ actions:
                 value_template: >-
                   {{ light_auto_flag != ''
                      and states(light_auto_flag) == 'on'
-                     and not any_light_on }}
+                     and live_all_lights_off }}
             then:
               - action: input_boolean.turn_off
                 target:
@@ -1049,22 +1336,70 @@ actions:
                         sensors are unavailable - shower hold released.
                       notification_id: >-
                         bc_sensor_fault_{{ this.entity_id }}
-          # (4) missed light-off (uses live shower state - (2) may have
-          # just cleared it)
+          # (4a) missed dim deadline (restart / reload across it): off -
+          # unless someone is evidently there (DIM RESTORE already ran)
           - if:
               - condition: template
                 value_template: >-
-                  {{ lights_configured and states(light_auto_flag) == 'on'
-                     and any_light_on
-                     and not (shower_active_flag != ''
-                              and states(shower_active_flag) == 'on')
-                     and not is_motion_active
-                     and motion_idle_seconds >= applicable_light_timeout }}
+                  {{ dim_overdue }}
             then:
-              - action: homeassistant.turn_off
-                continue_on_error: true
+              - action: input_datetime.set_datetime
                 target:
-                  entity_id: !input light_entities
+                  entity_id: "{{ light_dim_helper }}"
+                data:
+                  datetime: "2000-01-01 00:00:00"
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ live_lights_owned and live_any_light_on
+                         and not dim_due_keep }}
+                then:
+                  - action: homeassistant.turn_off
+                    continue_on_error: true
+                    target:
+                      entity_id: !input light_entities
+          # (4) missed light-off (uses live shower state - (2) may have
+          # just cleared it). With a dim configured this dims (the dim
+          # deadline then turns them off), so the watchdog never puts
+          # someone in the dark without the warning.
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ lights_idle_due
+                     and not (shower_active_flag != ''
+                              and states(shower_active_flag) == 'on') }}
+            then:
+              - if:
+                  - condition: template
+                    value_template: "{{ live_can_dim }}"
+                then:
+                  - repeat:
+                      for_each: "{{ live_dimmable_on }}"
+                      sequence:
+                        - action: light.turn_on
+                          continue_on_error: true
+                          target:
+                            entity_id: "{{ repeat.item }}"
+                          data:
+                            brightness: >-
+                              {{ [1, ((state_attr(repeat.item, 'brightness')
+                                 | int(255)) * light_dim_pct | int / 100)
+                                 | round(0) | int] | max }}
+                            transition: 1
+                  # Arm after the dim command (motion queued behind this run sees it
+                  # either way)
+                  - action: input_datetime.set_datetime
+                    target:
+                      entity_id: "{{ light_dim_helper }}"
+                    data:
+                      datetime: >-
+                        {{ (now() + timedelta(seconds=light_dim_seconds | int))
+                           .strftime('%Y-%m-%d %H:%M:%S') }}
+                else:
+                  - action: homeassistant.turn_off
+                    continue_on_error: true
+                    target:
+                      entity_id: !input light_entities
           # (5a) missed fan-off: settled past min runtime (and past the
           # hold's own min runtime, for a fan adopted by a shower start)
           - if:
@@ -1189,6 +1524,11 @@ actions:
                   {% set f = f + ['heater needs tracking helper, deadline
                      helper, and temperature sensors'] %}
                 {% endif %}
+                {% if light_dim_seconds | int > 0 and not dim_enabled %}
+                  {% set f = f + ['Dim Before Off needs a Dim Deadline
+                     Helper with date AND time (lights turn straight off
+                     until then)'] %}
+                {% endif %}
                 {{ f }}
           - if:
               - condition: template
@@ -1219,11 +1559,20 @@ actions:
             id: light_off
           - condition: template
             value_template: >-
-              {{ light_auto_flag != '' and not any_light_on }}
+              {{ light_auto_flag != '' and live_all_lights_off }}
         sequence:
           - action: input_boolean.turn_off
             target:
               entity_id: "{{ light_auto_flag }}"
+          - if:
+              - condition: template
+                value_template: "{{ live_dimmed }}"
+            then:
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: "{{ light_dim_helper }}"
+                data:
+                  datetime: "2000-01-01 00:00:00"
       # Heater off: a NORMAL auto shutdown (flag still on when the off event
       # arrives) resets the deadline to now, clearing the lockout. A safety
       # cutoff clears the flag before its off event is processed (queued
@@ -1251,7 +1600,7 @@ actions:
                 target:
                   entity_id: "{{ heater_deadline_helper }}"
                 data:
-                  datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+                  datetime: "2000-01-01 00:00:00"
 
       # ==============================================================
       # HEATER SAFETY - deadline stamping and enforcement
@@ -1456,14 +1805,39 @@ actions:
           - if:
               - condition: template
                 value_template: >-
-                  {{ lights_configured and states(light_auto_flag) == 'on'
-                     and any_light_on and not is_motion_active
-                     and motion_idle_seconds >= applicable_light_timeout }}
+                  {{ lights_idle_due }}
             then:
-              - action: homeassistant.turn_off
-                continue_on_error: true
-                target:
-                  entity_id: !input light_entities
+              - if:
+                  - condition: template
+                    value_template: "{{ live_can_dim }}"
+                then:
+                  - repeat:
+                      for_each: "{{ live_dimmable_on }}"
+                      sequence:
+                        - action: light.turn_on
+                          continue_on_error: true
+                          target:
+                            entity_id: "{{ repeat.item }}"
+                          data:
+                            brightness: >-
+                              {{ [1, ((state_attr(repeat.item, 'brightness')
+                                 | int(255)) * light_dim_pct | int / 100)
+                                 | round(0) | int] | max }}
+                            transition: 1
+                  # Arm after the dim command (motion queued behind this run sees it
+                  # either way)
+                  - action: input_datetime.set_datetime
+                    target:
+                      entity_id: "{{ light_dim_helper }}"
+                    data:
+                      datetime: >-
+                        {{ (now() + timedelta(seconds=light_dim_seconds | int))
+                           .strftime('%Y-%m-%d %H:%M:%S') }}
+                else:
+                  - action: homeassistant.turn_off
+                    continue_on_error: true
+                    target:
+                      entity_id: !input light_entities
           # Shower was the occupancy source - re-check heater (shower flag
           # was just cleared, so it is excluded here)
           - if:
@@ -1513,14 +1887,39 @@ actions:
               - if:
                   - condition: template
                     value_template: >-
-                      {{ lights_configured and states(light_auto_flag) == 'on'
-                         and any_light_on and not is_motion_active
-                         and motion_idle_seconds >= applicable_light_timeout }}
+                      {{ lights_idle_due }}
                 then:
-                  - action: homeassistant.turn_off
-                    continue_on_error: true
-                    target:
-                      entity_id: !input light_entities
+                  - if:
+                      - condition: template
+                        value_template: "{{ live_can_dim }}"
+                    then:
+                      - repeat:
+                          for_each: "{{ live_dimmable_on }}"
+                          sequence:
+                            - action: light.turn_on
+                              continue_on_error: true
+                              target:
+                                entity_id: "{{ repeat.item }}"
+                              data:
+                                brightness: >-
+                                  {{ [1, ((state_attr(repeat.item, 'brightness')
+                                     | int(255)) * light_dim_pct | int / 100)
+                                     | round(0) | int] | max }}
+                                transition: 1
+                      # Arm after the dim command (motion queued behind this run sees it
+                      # either way)
+                      - action: input_datetime.set_datetime
+                        target:
+                          entity_id: "{{ light_dim_helper }}"
+                        data:
+                          datetime: >-
+                            {{ (now() + timedelta(seconds=light_dim_seconds | int))
+                               .strftime('%Y-%m-%d %H:%M:%S') }}
+                    else:
+                      - action: homeassistant.turn_off
+                        continue_on_error: true
+                        target:
+                          entity_id: !input light_entities
               - if:
                   - condition: template
                     value_template: >-
@@ -1592,13 +1991,15 @@ actions:
       # ==============================================================
       # LIGHTS
       # ==============================================================
-      # Partial-on means someone is adjusting manually - require ALL off
+      # Partial-on means someone is adjusting manually - require ALL off.
+      # (Bringing dimmed lights back is the shared DIM RESTORE step above.)
       - conditions:
           - condition: trigger
             id: motion_on
           - condition: template
             value_template: >-
-              {{ house_mode_ok and lights_configured and all_lights_off }}
+              {{ house_mode_ok and lights_configured
+                 and live_all_lights_off }}
         sequence:
           - action: input_boolean.turn_on
             target:
@@ -1642,22 +2043,97 @@ actions:
                         target:
                           entity_id: "{{ non_light_entities }}"
                 else:
-                  - action: homeassistant.turn_on
-                    continue_on_error: true
-                    target:
-                      entity_id: !input light_entities
-      # Timeout chosen at clear time by the trigger; the elapsed>=applicable
-      # re-check makes the day/night boundary safe (watchdog heals the
-      # remaining corner)
+                  # A bulb that was dimmed and then turned off
+                  # remembers the dim level, so with a dim configured
+                  # a fresh turn-on asks for full brightness
+                  - if:
+                      - condition: template
+                        value_template: >-
+                          {{ dim_enabled
+                             and light_domain_entities | length > 0 }}
+                    then:
+                      - action: light.turn_on
+                        continue_on_error: true
+                        target:
+                          entity_id: "{{ light_domain_entities }}"
+                        data:
+                          brightness_pct: 100
+                      - if:
+                          - condition: template
+                            value_template: >-
+                              {{ non_light_entities | length > 0 }}
+                        then:
+                          - action: homeassistant.turn_on
+                            continue_on_error: true
+                            target:
+                              entity_id: "{{ non_light_entities }}"
+                    else:
+                      - action: homeassistant.turn_on
+                        continue_on_error: true
+                        target:
+                          entity_id: !input light_entities
+      # Timeout chosen at clear time by the trigger; the elapsed>=effective
+      # re-check makes the day/night boundary safe and turns the trigger
+      # that doesn't apply (day/night vs fan-press) into a no-op (watchdog
+      # heals the remaining corner). With a dim configured this is the dim
+      # stage (once per stillness: skipped while already dimmed); without
+      # one it's the off.
       - conditions:
           - condition: trigger
-            id: motion_clear
+            id:
+              - motion_clear
+              - motion_clear_fan
           - condition: template
             value_template: >-
-              {{ lights_configured and states(light_auto_flag) == 'on'
-                 and not shower_hold and not is_motion_active
-                 and motion_idle_seconds >= applicable_light_timeout }}
+              {{ lights_idle_due and not live_shower_hold }}
         sequence:
+          - if:
+              - condition: template
+                value_template: "{{ live_can_dim }}"
+            then:
+              - repeat:
+                  for_each: "{{ live_dimmable_on }}"
+                  sequence:
+                    - action: light.turn_on
+                      continue_on_error: true
+                      target:
+                        entity_id: "{{ repeat.item }}"
+                      data:
+                        brightness: >-
+                          {{ [1, ((state_attr(repeat.item, 'brightness')
+                             | int(255)) * light_dim_pct | int / 100)
+                             | round(0) | int] | max }}
+                        transition: 1
+              # Arm after the dim command (motion queued behind this run sees it
+              # either way)
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: "{{ light_dim_helper }}"
+                data:
+                  datetime: >-
+                    {{ (now() + timedelta(seconds=light_dim_seconds | int))
+                       .strftime('%Y-%m-%d %H:%M:%S') }}
+            else:
+              - action: homeassistant.turn_off
+                continue_on_error: true
+                target:
+                  entity_id: !input light_entities
+      # Dim deadline reached and nobody evidently there (DIM RESTORE took
+      # the other case): off. A latch already cleared by a
+      # restore reads not-due, so a queued deadline run is a no-op.
+      - conditions:
+          - condition: trigger
+            id: light_dim_due
+          - condition: template
+            value_template: >-
+              {{ live_dim_due and live_lights_owned
+                 and not dim_due_keep }}
+        sequence:
+          - action: input_datetime.set_datetime
+            target:
+              entity_id: "{{ light_dim_helper }}"
+            data:
+              datetime: "2000-01-01 00:00:00"
           - action: homeassistant.turn_off
             continue_on_error: true
             target:
