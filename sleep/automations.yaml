@@ -9,8 +9,10 @@
     Room tier for the master bedroom, driven only by
     input_boolean.master_bedroom_asleep (scripts and Good Night just flip
     the flag). Sleep: white noise on, bedroom Hue + overhead off, bug
-    zapper off, downstairs Ecobee to its sleep preset. Wake: white noise
-    off, bug zapper on, downstairs Ecobee handed back to its schedule.
+    zapper off, Bedroom Monitors plug off (the Dell monitors flash their
+    LEDs in standby), downstairs Ecobee to its sleep preset. Wake: white
+    noise off, bug zapper on, Bedroom Monitors plug on, downstairs Ecobee
+    handed back to its schedule.
     Lights-on at wake stays in script.ryan_bedroom_wake_up, so clearing
     the flag any other way never turns lights on. Switch LEDs follow the
     flag via the Master Bedroom Switch LED instance. Explicit from/to so
@@ -57,6 +59,11 @@
                   continue_on_error: true
                   target:
                     entity_id: switch.bug_zapper
+                - alias: Bedroom Monitors plug off (Dell standby LEDs flash)
+                  action: switch.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.bedroom_monitors
                 - alias: Downstairs Ecobee to sleep
                   action: climate.set_preset_mode
                   continue_on_error: true
@@ -80,6 +87,11 @@
                   continue_on_error: true
                   target:
                     entity_id: switch.bug_zapper
+                - alias: Bedroom Monitors plug on
+                  action: switch.turn_on
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.bedroom_monitors
                 - if:
                     - condition: state
                       entity_id: climate.downstairs_thermostat_ecobee
@@ -198,7 +210,8 @@
     Override on and the guest room still awake, every area except the
     guest room), doors locked, HomePods stopped, Apple TVs off,
     AirGradient display 0, office ALPSTUGA and kitchen display off,
-    upstairs Ecobee to sleep. A manual run re-applies it. Back from Away
+    upstairs Ecobee to sleep, indoor Christmas decorations off (in season).
+    A manual run re-applies it. Back from Away
     with the master bedroom still flagged asleep: arriving home counts as
     waking up (the flag is cleared). Wake (house no longer asleep, any
     mode, from off or unavailable): override cleared; if the tier was
@@ -323,6 +336,17 @@
                     entity_id: climate.upstairs_thermostat_ecobee
                   data:
                     preset_mode: sleep
+                - alias: Indoor Christmas decorations off (in season; holiday/README.md)
+                  if:
+                    - condition: state
+                      entity_id: input_boolean.christmas_season
+                      state: 'on'
+                  then:
+                    - action: script.christmas_lights_set
+                      continue_on_error: true
+                      data:
+                        scope: indoor
+                        action_mode: 'off'
             - alias: Sleep tier in effect (after the effects, so an interrupted run retries)
               action: input_boolean.turn_on
               target:

@@ -116,7 +116,8 @@ guest_bedroom_wake_up:
   mode: single
   description: >-
     Guest morning: clears input_boolean.guest_bedroom_asleep (white noise
-    and display follow it) and recalls Guest Room Natural Light.
+    and display follow it) and turns the guest room lights on at the
+    time-of-day level (the Govee bulbs' Adaptive Lighting instance).
   sequence:
     - parallel:
         - if:
@@ -134,11 +135,9 @@ guest_bedroom_wake_up:
             - action: input_boolean.turn_off
               target:
                 entity_id: input_boolean.guest_bedroom_asleep
-        - alias: Guest room Natural Light
-          action: scene.turn_on
+        - alias: Guest room lights on at the time-of-day setting
+          action: script.guest_room_lights_on
           continue_on_error: true
-          target:
-            entity_id: scene.guest_room_natural_light_15
 
 good_night:
   alias: Good Night

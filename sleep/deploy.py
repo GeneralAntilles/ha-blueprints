@@ -8,8 +8,10 @@ Run from the repo root:
 Commands:
     helpers [--dry-run]                 create missing input_booleans
     template-helper [--dry-run]         create/update House Asleep (+ Waiting)
-    push automations <id>...            back up live config, then push from sleep/, security/ or media/automations.yaml
-    push scripts <object_id>...         same, from sleep/scripts.yaml
+    push automations <id>...            back up live config, then push from sleep/, security/, media/, holiday/ or lighting/automations.yaml
+    push scripts <object_id>...         same, from sleep/, holiday/ or lighting/scripts.yaml
+    delete automations|scripts <id>...  back up live config, then delete it
+    labels [--dry-run]                  create missing labels, apply device labels (holiday)
     patch-automation <id> <path>=<json> back up, set one key (dotted path) in a live automation
     render <file> [vars.json]           render a template file via /api/template
     restore <backup-dir>                push every backup JSON in the dir back
@@ -39,7 +41,18 @@ HELPERS: list[dict[str, str]] = [
     # security/automations.yaml: a lock command that didn't hold
     {"name": "Living Room Front Door Lock Failed", "icon": "mdi:lock-alert"},
     {"name": "Kitchen Back Door Lock Failed", "icon": "mdi:lock-alert"},
+    # holiday/automations.yaml: gates every Christmas schedule
+    {"name": "Christmas Season", "icon": "mdi:pine-tree"},
 ]
+
+# Labels (name -> icon) and the devices that carry them. Holiday = a
+# decoration; Holiday Indoor = the indoor set (holiday/README.md).
+LABELS: dict[str, str] = {"Holiday": "mdi:pine-tree", "Holiday Indoor": "mdi:sofa"}
+DEVICE_LABELS: dict[str, list[str]] = {
+    # by the device's name_by_user (or name)
+    "Christmas Tree": ["holiday", "holiday_indoor"],
+    "Christmas Tree Lights": ["holiday", "holiday_indoor"],  # Nanoleaf Matter string
+}
 
 
 def load_env() -> dict[str, str]:
@@ -208,16 +221,64 @@ def cmd_template_helper(dry: bool) -> None:
 def cmd_push(kind: str, idents: list[str]) -> None:
     if kind == "automations":
         items = {a["id"]: a for f in (HERE / "automations.yaml", ROOT / "security" / "automations.yaml",
-                                       ROOT / "media" / "automations.yaml")
+                                       ROOT / "media" / "automations.yaml",
+                                       ROOT / "holiday" / "automations.yaml",
+                                       ROOT / "lighting" / "automations.yaml")
                  if f.exists() for a in yaml.safe_load(f.read_text())}
         k = "automation"
     elif kind == "scripts":
-        items = yaml.safe_load((HERE / "scripts.yaml").read_text())
+        items = {k_: v for f in (HERE / "scripts.yaml", ROOT / "holiday" / "scripts.yaml",
+                                       ROOT / "lighting" / "scripts.yaml")
+                 if f.exists() for k_, v in yaml.safe_load(f.read_text()).items()}
         k = "script"
     else:
         raise SystemExit("push automations|scripts <ids>")
     for ident in idents:
         push(k, ident, items[ident])
+
+
+def cmd_delete(kind: str, idents: list[str]) -> None:
+    k = {"automations": "automation", "scripts": "script"}.get(kind)
+    if k is None:
+        raise SystemExit("delete automations|scripts <ids>")
+    for ident in idents:
+        if rest("GET", f"/api/config/{k}/config/{ident}") is None:
+            print(f"  {k}/{ident} not found, skipped")
+            continue
+        backup(k, ident)
+        write_and_verify(k, ident, None)
+        print(f"  deleted {k}/{ident} (verified gone)")
+
+
+def cmd_labels(dry: bool) -> None:
+    labels, devices = ws({"type": "config/label_registry/list"},
+                         {"type": "config/device_registry/list"})
+    have = {lb["label_id"] for lb in labels}
+    for name, icon in LABELS.items():
+        lid = name.lower().replace(" ", "_")
+        if lid in have:
+            print(f"  exists  label {lid}")
+        elif dry:
+            print(f"  would create label {lid}")
+        else:
+            res = ws({"type": "config/label_registry/create", "name": name, "icon": icon})[0]
+            if res.get("label_id") != lid:
+                raise RuntimeError(f"created label {res.get('label_id')}, expected {lid}")
+            print(f"  created label {lid}")
+    for dev_name, want in DEVICE_LABELS.items():
+        matches = [d for d in devices if (d.get("name_by_user") or d.get("name")) == dev_name]
+        if len(matches) != 1:
+            raise RuntimeError(f"device {dev_name!r}: {len(matches)} matches")
+        d = matches[0]
+        cur = list(d.get("labels") or [])
+        new = cur + [lb for lb in want if lb not in cur]
+        if new == cur:
+            print(f"  ok      {dev_name}: {cur}")
+        elif dry:
+            print(f"  would label {dev_name}: {cur} -> {new}")
+        else:
+            ws({"type": "config/device_registry/update", "device_id": d["id"], "labels": new})
+            print(f"  labelled {dev_name}: {new}")
 
 
 def cmd_patch(ident: str, assignments: list[str]) -> None:
@@ -259,6 +320,10 @@ def main(argv: list[str]) -> None:
         cmd_template_helper("--dry-run" in rest_args)
     elif c == "push":
         cmd_push(rest_args[0], rest_args[1:])
+    elif c == "delete":
+        cmd_delete(rest_args[0], rest_args[1:])
+    elif c == "labels":
+        cmd_labels("--dry-run" in rest_args)
     elif c == "patch-automation":
         cmd_patch(rest_args[0], rest_args[1:])
     elif c == "render":

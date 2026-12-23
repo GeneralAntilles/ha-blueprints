@@ -23,9 +23,9 @@ a phone dropping off Wi-Fi overnight can't wake the house.
 
 | id | Does |
 |---|---|
-| `mode_master_bedroom_sleep_wake` | Room tier: white noise, bedroom lights off, bug zapper, downstairs Ecobee sleep / resume |
+| `mode_master_bedroom_sleep_wake` | Room tier: white noise, bedroom lights off, bug zapper, Bedroom Monitors plug (`switch.bedroom_monitors`, off at sleep, on at wake), downstairs Ecobee sleep / resume |
 | `mode_guest_bedroom_sleep_wake` | Room tier: white noise, guest lights off, guest ALPSTUGA; Guest Staying off clears the guest flag |
-| `mode_house_sleep_wake` | House tier, converging on the *current* `house_asleep` state when it runs. Sleep (normal/sleep mode, or Party ending with everyone asleep): mode, all lights off, locks, media, AirGradient 0, office ALPSTUGA, kitchen display, upstairs Ecobee. Back from Away with the master still flagged asleep: arriving home counts as waking up. Wake (any mode): override cleared; if the tier was applied, mode back to normal, screens, Ecobee resume. A repeat bedtime press re-applies it |
+| `mode_house_sleep_wake` | House tier, converging on the *current* `house_asleep` state when it runs. Sleep (normal/sleep mode, or Party ending with everyone asleep): mode, all lights off, locks, media, AirGradient 0, office ALPSTUGA, kitchen display, upstairs Ecobee, indoor Christmas decorations (in season, [holiday](../holiday/README.md)). Back from Away with the master still flagged asleep: arriving home counts as waking up. Wake (any mode): override cleared; if the tier was applied, mode back to normal, screens, Ecobee resume. A repeat bedtime press re-applies it |
 | `security_*` | Lock-failed alert and alarm arming live in [`security/automations.yaml`](../security/automations.yaml) (same deploy command) |
 | `mode_house_sleep_waiting_prompt` | Master asleep but someone's still up → push with Sleep house anyway / Guest left. Fixed action ids and tag, so buttons survive restarts |
 
