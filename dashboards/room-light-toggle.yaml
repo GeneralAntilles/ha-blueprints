@@ -63,6 +63,16 @@ fields:
     selector:
       select:
         options: [toggle, 'on', 'off']
+  ignore_manual_on:
+    name: Ignore Manual On Only when toggling
+    description: >-
+      Manual On Only lights don't count as "on" when deciding a toggle; they
+      still go off with the rest. For zone buttons, not tiles (a tile shows
+      on when any light is on)
+    default: false
+    required: false
+    selector:
+      boolean:
 sequence:
   - variables:
       areas: >-
@@ -84,7 +94,8 @@ sequence:
         {{ expand(base_lights + area_lights) | selectattr('state', 'in', ['on', 'off'])
            | map(attribute='entity_id') | unique | list }}
       # One command per Hue group instead of one per bulb: biggest groups
-      # first, skipping groups and bulbs a chosen group already covers.
+      # first, skipping groups and bulbs a chosen group already covers, and
+      # gradient segments (same device as a covered bulb).
       off_lights: >-
         {% set ns = namespace(groups=[], pick=[], covered=[]) %}
         {% for e in live_lights if is_state_attr(e, 'is_hue_group', true) %}
@@ -96,10 +107,16 @@ sequence:
         {% set ns.pick = ns.pick + [g.id] %}{% set ns.covered = ns.covered + m %}
         {% endif %}
         {% endfor %}
-        {{ ns.pick + (live_lights | reject('in', ns.groups | map(attribute='id') | list)
-           | reject('in', ns.covered) | list) }}
+        {% set covered_devs = ns.covered | map('device_id') | reject('none') | list %}
+        {% for e in live_lights if e not in ns.covered and device_id(e) not in covered_devs
+           and e not in ns.groups | map(attribute='id') | list %}
+        {% set ns.pick = ns.pick + [e] %}
+        {% endfor %}
+        {{ ns.pick }}
       any_on: >-
-        {{ expand(base_lights + area_lights) | selectattr('state', 'eq', 'on') | list | count > 0 }}
+        {% set skip = label_entities('manual_on_only') if ignore_manual_on | default(false, true) else [] %}
+        {{ expand((base_lights + area_lights) | reject('in', skip) | list)
+           | selectattr('state', 'eq', 'on') | list | count > 0 }}
       mode_: "{{ action_mode | default('toggle', true) }}"
       turn_on: "{{ mode_ == 'on' or (mode_ == 'toggle' and not any_on) }}"
       scene_set: "{{ scene_entity | default('', true) | string != '' }}"

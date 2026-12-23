@@ -121,3 +121,62 @@
               data:
                 area_target: guest_bedroom
                 action_mode: 'off'
+
+- id: lighting_common_scene_follow
+  alias: 'Lighting: Downstairs Common - Non-Hue Lights Follow'
+  description: >-
+    The Downstairs Common or Home Natural Light scene was recalled through
+    Home Assistant (a button, a tile, arriving home): turn on the Living Room
+    and Kitchen lights the Hue bridge can't reach, such as the Fairy Lights.
+    Lights already on are left alone. Labels opt a light out: Manual On Only,
+    Not a Room Light, Follows Natural Light (the wall dimmers sync
+    themselves). Source: ha-blueprints/lighting/automations.yaml.
+  # restart, not queued: a queued run could wait behind a slow light and then
+  # turn lights back on after someone pressed Off
+  mode: restart
+  triggers:
+    - trigger: scene.activated
+      target:
+        entity_id:
+          - scene.common_natural_light_9
+          - scene.home_natural_light_6
+  conditions: []
+  actions:
+    - variables:
+        # Same areas as script.common_light_toggle; change both together
+        followers: >-
+          {% set skip = integration_entities('hue')
+             + label_entities('manual_on_only')
+             + label_entities('not_a_room_light')
+             + label_entities('follows_natural_light') %}
+          {{ (area_entities('living_room') + area_entities('kitchen'))
+             | select('match', 'light[.]') | reject('in', skip)
+             | select('is_state', 'off') | list }}
+    - condition: template
+      value_template: '{{ followers | count > 0 }}'
+    - action: light.turn_on
+      continue_on_error: true
+      target:
+        entity_id: '{{ followers }}'
+
+- id: '1753549155076'
+  alias: 'Mode: Home - Return (Lights + Normal Mode)'
+  description: >-
+    Home Away off: common areas to Natural Light (script.common_light_on, the
+    same as the light switches) and house mode normal. Source:
+    ha-blueprints/lighting/automations.yaml.
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: input_boolean.home_away
+      to: 'off'
+  conditions: []
+  actions:
+    - parallel:
+        - action: script.common_light_on
+          continue_on_error: true
+        - action: input_select.select_option
+          target:
+            entity_id: input_select.house_mode
+          data:
+            option: normal

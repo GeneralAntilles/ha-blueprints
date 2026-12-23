@@ -28,3 +28,113 @@ guest_room_lights_on:
       data:
         area_target: guest_bedroom
         action_mode: 'on'
+
+# ---- Common areas ----
+# Each zone is defined once, in its _toggle script: areas, Hue zone, scene.
+# _on and _off only pass action_mode, so they can't drift apart. Buttons,
+# automations and tiles call these, never the zone scene or a light list.
+# Turning on recalls the zone scene; what the Hue bridge can't reach follows
+# it: overheads by the wall dimmers' zone sync, the rest downstairs by
+# lighting_common_scene_follow, the stair bulbs by their overheads.
+# script.turn_on hands off, so a slow Z-Wave dimmer never blocks the caller.
+common_light_toggle:
+  alias: Common Light Toggle
+  icon: mdi:sofa
+  mode: restart
+  description: >-
+    Living Room and Kitchen: anything on -> all off, else Natural Light.
+    New lights in those areas join by themselves. Source:
+    ha-blueprints/lighting/scripts.yaml.
+  fields: &zone_fields
+    action_mode:
+      name: Action
+      default: toggle
+      required: false
+      selector:
+        select:
+          options: [toggle, 'on', 'off']
+  sequence:
+    - action: script.turn_on
+      target:
+        entity_id: script.room_light_toggle
+      data:
+        variables:
+          # lighting_common_scene_follow names the same areas and scene
+          area_target: [living_room, kitchen]
+          light_target: light.common
+          scene_entity: scene.common_natural_light_9
+          on_scope: scene
+          ignore_manual_on: true
+          action_mode: "{{ action_mode | default('toggle', true) }}"
+
+common_light_on:
+  alias: Common Light On
+  icon: mdi:sofa
+  mode: restart
+  description: >-
+    Living Room and Kitchen to Natural Light (Common Light Toggle, on only).
+    Source: ha-blueprints/lighting/scripts.yaml.
+  sequence:
+    - action: script.common_light_toggle
+      data:
+        action_mode: 'on'
+
+common_light_off:
+  alias: Common Light Off
+  icon: mdi:sofa-outline
+  mode: restart
+  description: >-
+    Every Living Room and Kitchen light off (Common Light Toggle, off only).
+    Source: ha-blueprints/lighting/scripts.yaml.
+  sequence:
+    - action: script.common_light_toggle
+      data:
+        action_mode: 'off'
+
+upstairs_common_light_toggle:
+  alias: Upstairs Common Light Toggle
+  icon: mdi:home-floor-2
+  mode: restart
+  description: >-
+    Studio, stairs and the Office Hue lights: anything on -> all off, else
+    Natural Light. New lights in the Studio area join by themselves. Source:
+    ha-blueprints/lighting/scripts.yaml.
+  fields: *zone_fields
+  sequence:
+    - action: script.turn_on
+      target:
+        entity_id: script.room_light_toggle
+      data:
+        variables:
+          # The Office is in the Hue zone but not listed as an area, so Off
+          # leaves its motion-lit closet bulb alone
+          area_target: studio
+          light_target: light.upstairs_common
+          scene_entity: scene.upstairs_common_natural_light_16
+          on_scope: scene
+          ignore_manual_on: true
+          action_mode: "{{ action_mode | default('toggle', true) }}"
+
+upstairs_common_light_on:
+  alias: Upstairs Common Light On
+  icon: mdi:home-floor-2
+  mode: restart
+  description: >-
+    Upstairs common areas to Natural Light (Upstairs Common Light Toggle, on
+    only). Source: ha-blueprints/lighting/scripts.yaml.
+  sequence:
+    - action: script.upstairs_common_light_toggle
+      data:
+        action_mode: 'on'
+
+upstairs_common_light_off:
+  alias: Upstairs Common Light Off
+  icon: mdi:home-floor-2
+  mode: restart
+  description: >-
+    Upstairs common areas off, Studio Bright Lights included (Upstairs Common
+    Light Toggle, off only). Source: ha-blueprints/lighting/scripts.yaml.
+  sequence:
+    - action: script.upstairs_common_light_toggle
+      data:
+        action_mode: 'off'
