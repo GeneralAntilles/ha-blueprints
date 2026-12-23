@@ -56,7 +56,8 @@ def mirror(src: pathlib.Path, dst: pathlib.Path) -> tuple[int, int]:
     """Copy changed files, delete files that vanished. Returns (copied, removed)."""
     copied = removed = 0
     dst.mkdir(parents=True, exist_ok=True)
-    wanted = {p.relative_to(src) for p in src.rglob("*") if p.is_file()}
+    # Finder drops .DS_Store files; the HA Samba share refuses them
+    wanted = {p.relative_to(src) for p in src.rglob("*") if p.is_file() and p.name != ".DS_Store"}
     for rel in sorted(wanted):
         s, d = src / rel, dst / rel
         if d.exists() and filecmp.cmp(s, d, shallow=False):

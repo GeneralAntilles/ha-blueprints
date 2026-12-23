@@ -27,7 +27,7 @@ CONTROLLER_BLUEPRINTS = (
 PINNED_SCHEMAS = {
     "aeotec-minimote-controller.yaml": "206183d7055c",
     "zooz-zen37-remote-control.yaml": "ce4d0decf213",
-    "wall-dimmer-natural-light-controller.yaml": "cac102a6cff9",
+    "wall-dimmer-natural-light-controller.yaml": "6c8870adc490",
     "aqara-cube-controller.yaml": "8569d722578e",
     "switch-led-day-night-controller.yaml": "a4682b0d3bf9",
 }

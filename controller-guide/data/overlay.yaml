@@ -20,25 +20,46 @@ labels:
   # ---- whole-house / common areas ----
   script.common_light_toggle:
     short: Downstairs lights
-    long: Downstairs living areas on or off (Natural Light)
+    long: Living room, dining and kitchen lights on or off (Natural Light), including ceiling lights and Fairy Lights
   script.common_light_on:
     short: Downstairs lights on
-    long: Downstairs living areas on (Natural Light)
+    long: Living room, dining and kitchen lights on (Natural Light), including ceiling lights and Fairy Lights
   script.common_light_off:
     short: Downstairs lights off
-    long: Downstairs living areas off, including ceiling lights and wall panels
+    long: Living room, dining and kitchen lights off, including ceiling lights, Fairy Lights and wall panels
   scene.turn_on:scene.home_natural_light_6:
     short: Whole house on
-    long: Every Hue light in the house on (Natural Light)
+    long: Whole house on (Natural Light), including ceiling lights and the Living Room Fairy Lights
   light.turn_on:light.home@brightness_pct=100:
     short: Everything bright
     long: Every Hue light in the house to 100%
-  light.turn_off:light.common,light.lines_4aa3,light.living_room_lines,light.shapes_8d35:
-    short: Downstairs lights off
-    long: Downstairs living-area lights and the wall light panels off
-  light.turn_off:light.home,light.lines_4aa3,light.living_room_lines,light.shapes_8d35:
+  script.room_light_toggle@action_mode=off@floor_target=main_floor,2nd_floor@light_target=light.home:
     short: All lights off
-    long: Every Hue light in the house and the wall light panels off
+    long: Every light in the house off, both floors
+  script.upstairs_common_light_toggle:
+    short: Upstairs lights
+    long: Studio, stairs and office lights on or off (Natural Light), including ceiling lights
+  script.upstairs_common_light_off:
+    short: Upstairs lights off
+    long: Studio, stairs and office lights off, including ceiling lights and Studio Bright Lights
+  light.turn_on:light.stair_dimmer,light.studio_dimmer,light.upstairs_common@brightness_pct=100:
+    short: Upstairs bright
+    long: Studio, stairs and office lights to 100%
+  script.upstairs_common_scene_step:
+    short: Next upstairs scene
+    long: "Next upstairs scene: Natural Light › Read › Relax › Nightlight"
+  scene.turn_on:scene.upstairs_common_nightlight:
+    short: Upstairs nightlight
+    long: Upstairs lights to Nightlight
+  script.good_night:
+    short: Good night
+    long: "Good night: puts the master bedroom to sleep; the house follows once every bedroom is asleep"
+  ? "fan.turn_off:fan.guest_bedroom_fan_fan,fan.office_fan + switch.turn_off:switch.guest_bedroom_white_noise,switch.office_office_white_noise"
+  : short: Fans + noise off
+    long: Office and guest bedroom fans and white noise off
+  ? "fan.turn_on:fan.guest_bedroom_fan_fan,fan.office_fan + switch.turn_on:switch.guest_bedroom_white_noise,switch.office_office_white_noise"
+  : short: Fans + noise on
+    long: Office and guest bedroom fans and white noise on
   script.outdoor_all_on:
     short: Outside lights on
     long: Outside lights on
@@ -53,29 +74,26 @@ labels:
   script.ryan_bedroom_sleep:
     short: Bedtime
     long: "Bedtime: white noise on, bedroom lights off, bug zapper off; the house sleeps once every bedroom is asleep"
-  light.turn_off:light.bedroom:
-    short: Lamps off
-    long: Bedroom Hue lights off
+  script.room_light_toggle@action_mode=off@area_target=bedroom:
+    short: Lights off
+    long: All bedroom lights off, including ceiling lights
   script.ryan_bedroom_lights_time_of_day:
     short: Lamps on
     long: Bedroom Hue lights on (Natural Light)
 
   # ---- guest bedroom ----
-  script.room_light_toggle@light_target=light.upstairs_common@scene_entity=scene.upstairs_common_natural_light_16:
-    short: Upstairs lights
-    long: Upstairs hall lights on or off (Natural Light)
   script.guest_bedroom_wake_up:
     short: Good morning
     long: "Morning: white noise off, room lights on; wakes the house"
   script.guest_bedroom_sleep:
     short: Bedtime
     long: "Bedtime: white noise on, room lights off; marks a guest staying"
-  light.turn_off:light.guest_room:
+  script.room_light_toggle@action_mode=off@area_target=guest_bedroom:
     short: Lights off
     long: Guest room lights off
-  scene.turn_on:scene.guest_room_natural_light_15:
+  script.guest_room_lights_on:
     short: Lights on
-    long: Guest room lights on (Natural Light)
+    long: Guest room lights on, at the time-of-day level
   fan.toggle:fan.guest_bedroom_fan_fan:
     short: Fan on/off
     long: Ceiling fan on or off
@@ -102,12 +120,9 @@ labels:
   script.overhead_lights_toggle@brightness_pct=100:
     short: Ceiling lights 100%
     long: Living and dining ceiling lights on at 100%
-  script.comfort_living_room_toggle_white_noise:
-    short: Nothing yet
-    long: Nothing yet (meant for white noise, but no smart plug is set up)
   ? "device:climate.set_hvac_mode:climate.wheels_climate@hvac_mode=heat_cool + tts.speak:tts.google_en_com@cache=True@media_player_entity_id=media_player.kitchenpod@message=tpl:5446d493"
   : short: Warm up the car
-    long: Turns on the Tesla's climate and announces it on the living room speaker
+    long: Turns on the Tesla's climate and announces it on the KitchenPod speaker
 
   # ---- office (cube) ----
   script.room_light_toggle@light_target=light.office@scene_entity=scene.office_natural_light_4:
@@ -140,7 +155,7 @@ labels:
   media_player.toggle:media_player.office_tv:
     short: TV on/off
     long: TV on or off
-  ? "light.turn_off:light.office + switch.turn_off:switch.office_office_white_noise + media_player.turn_off:media_player.office_tv + fan.turn_off:fan.office_fan"
+  ? "script.room_light_toggle@action_mode=off@area_target=office + switch.turn_off:switch.office_office_white_noise + media_player.turn_off:media_player.office_tv + fan.turn_off:fan.office_fan"
   : short: Everything off
     long: Office lights, white noise, TV and ceiling fan all off
 
@@ -167,9 +182,6 @@ controllers:
     location: Dining room
   hall-remote:
     location: Hall
-    # Button 3 still calls the (now empty) white-noise script, kept bound so
-    # a future common-area white noise plug only needs adding to the script.
-    hide: [b3.single]
   living-room-fan:
     # Common area, not a bedroom: the light bar can stay on at night.
     led_night_off_not_needed: true
