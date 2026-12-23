@@ -1,0 +1,123 @@
+- id: lighting_guest_room_hue_dimmer
+  alias: 'Lighting: Guest Room - Hue Dimmer'
+  description: 'The guest room Hue dimmer drives the Govee bulbs (Guest Floor 1-3,
+    Guest Tall Lamp), which the Hue bridge cannot reach. On: script.guest_room_lights_on
+    (time-of-day level and color; pressed while on, back to the time-of-day setting).
+    Up/Down: brighter/dimmer, repeats while held, never turns off; a dimmed light keeps
+    its level until it is turned off. Up with everything off acts as On. Off: every
+    guest room light off, like the guest remote. Source: ha-blueprints/lighting/automations.yaml.'
+  # Queued so held up/down steps run in order and none is dropped
+  mode: queued
+  max: 10
+  max_exceeded: warning
+  triggers:
+    - trigger: state
+      entity_id: event.guest_bedroom_dimmer_button_1
+      id: 'on'
+    - trigger: state
+      entity_id: event.guest_bedroom_dimmer_button_2
+      id: up
+    - trigger: state
+      entity_id: event.guest_bedroom_dimmer_button_3
+      id: down
+    - trigger: state
+      entity_id: event.guest_bedroom_dimmer_button_4
+      id: 'off'
+  conditions:
+    # A real press: a fresh event timestamp, not an availability flap. The
+    # state IS the press time, so it must match when the state changed: a
+    # Hue reload or HA restart brings the last press back with its old
+    # timestamp. Measured against last_changed, not now(), so queueing
+    # cannot age it (same guard as the wall-dimmer blueprint's Extra Buttons)
+    - condition: template
+      value_template: >-
+        {{ trigger.to_state is not none
+           and trigger.to_state.state not in ['unknown', 'unavailable']
+           and (trigger.from_state is none
+                or trigger.from_state.state != trigger.to_state.state)
+           and (as_timestamp(trigger.to_state.last_changed, 0)
+                - as_timestamp(trigger.to_state.state, 0)) | abs < 2 }}
+    # Only the event types that do something, so releases and long_press
+    # never take a queue slot ahead of a real press
+    - condition: template
+      value_template: >-
+        {% set t = trigger.to_state.attributes.event_type | default('') %}
+        {{ t == 'initial_press'
+           or (t == 'repeat' and trigger.id in ['up', 'down']) }}
+  actions:
+    - variables:
+        bulbs:
+          - light.guest_floor_1
+          - light.guest_floor_2
+          - light.guest_floor_3
+          - light.guest_tall_lamp
+        etype: "{{ trigger.to_state.attributes.event_type | default('') }}"
+        lit: "{{ bulbs | select('is_state', 'on') | list }}"
+        # About 15% per press or repeat; Down stops at the floor, never off
+        step: 38
+        floor: 3
+    - choose:
+        - alias: On (or Up with everything off)
+          conditions:
+            - condition: template
+              value_template: >-
+                {{ (trigger.id == 'on')
+                   or (trigger.id == 'up' and etype == 'initial_press'
+                       and lit | count == 0) }}
+          sequence:
+            - action: script.guest_room_lights_on
+              continue_on_error: true
+        - alias: Brighter
+          conditions:
+            - condition: trigger
+              id: up
+            - condition: template
+              value_template: '{{ lit | count > 0 }}'
+          sequence:
+            - action: light.turn_on
+              continue_on_error: true
+              target:
+                entity_id: '{{ lit }}'
+              data:
+                brightness_step: '{{ step }}'
+                transition: 0.4
+        - alias: Dimmer, stopping at the floor
+          conditions:
+            - condition: trigger
+              id: down
+            - condition: template
+              value_template: '{{ lit | count > 0 }}'
+          sequence:
+            # Absolute targets, never a relative step: a step computed from a
+            # report that lags a transition could land on 0 and turn the bulb
+            # off. Bulbs sharing a target go in one call so they move together
+            - variables:
+                targets: >-
+                  {% set ns = namespace(out={}) %}
+                  {% for e in lit %}
+                  {% set b = [state_attr(e, 'brightness') | int(0) - step, floor] | max %}
+                  {% set k = b | string %}
+                  {% set ns.out = dict(ns.out, **{k: ns.out.get(k, []) + [e]}) %}
+                  {% endfor %}
+                  {{ ns.out }}
+            - repeat:
+                for_each: '{{ targets | list }}'
+                sequence:
+                  - action: light.turn_on
+                    continue_on_error: true
+                    target:
+                      entity_id: '{{ targets[repeat.item] }}'
+                    data:
+                      brightness: '{{ repeat.item | int }}'
+                      transition: 0.4
+        - alias: 'Off'
+          conditions:
+            - condition: trigger
+              id: 'off'
+          sequence:
+            - alias: Every guest room light off (by area), like the guest remote
+              action: script.room_light_toggle
+              continue_on_error: true
+              data:
+                area_target: guest_bedroom
+                action_mode: 'off'

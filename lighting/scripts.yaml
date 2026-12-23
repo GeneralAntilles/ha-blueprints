@@ -1,0 +1,30 @@
+guest_room_lights_on:
+  alias: Guest Room Lights On
+  icon: mdi:lightbulb-group
+  mode: queued
+  max: 5
+  description: >-
+    Guest room lights on at the time-of-day level and color (Adaptive
+    Lighting "Guest Room", pinned to the overhead band). Bulbs already on
+    that someone dimmed go back to the time-of-day setting. Closet bulbs
+    stay off. Used by the guest Hue dimmer, the guest remote and Guest
+    Bedroom Wake Up. Source: ha-blueprints/lighting/scripts.yaml.
+  sequence:
+    # Clearing manual control makes Adaptive Lighting re-adapt any bulb
+    # that is already on, so no separate apply is needed
+    - action: adaptive_lighting.set_manual_control
+      continue_on_error: true
+      data:
+        entity_id: switch.adaptive_lighting_guest_room
+        lights:
+          - light.guest_floor_1
+          - light.guest_floor_2
+          - light.guest_floor_3
+          - light.guest_tall_lamp
+        manual_control: false
+    - alias: Off bulbs on; Adaptive Lighting sets level and color as they come on
+      action: script.room_light_toggle
+      continue_on_error: true
+      data:
+        area_target: guest_bedroom
+        action_mode: 'on'
